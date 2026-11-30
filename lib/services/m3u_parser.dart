@@ -635,19 +635,40 @@ class M3uService {
   static Future<String> fetch(String url) async {
     final client = http.Client();
     try {
-      final request = http.Request('GET', Uri.parse(url))
-        ..followRedirects = true
-        ..maxRedirects = 10
-        ..headers['User-Agent'] = 'VLC/3.0.18';
-      final streamed = await client
-          .send(request)
-          .timeout(const Duration(seconds: 60));
-      final response = await http.Response.fromStream(streamed)
-          .timeout(const Duration(seconds: 60));
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        throw Exception('Liste indirilemedi (HTTP ${response.statusCode})');
+      var currentUrl = Uri.parse(url);
+      const maxRedirects = 10;
+      const userAgent = 'Lavf/60.3.100';
+      var redirectCount = 0;
+      while (redirectCount < maxRedirects) {
+        final request = http.Request('GET', currentUrl)
+          ..headers['User-Agent'] = userAgent;
+        final streamed = await client
+            .send(request)
+            .timeout(const Duration(seconds: 60));
+        final response = await http.Response.fromStream(streamed)
+            .timeout(const Duration(seconds: 60));
+        if (response.statusCode >= 300 && response.statusCode < 400) {
+          final location = response.headers['location'];
+          if (location == null || location.isEmpty) {
+            throw Exception('Yönlendirme başlığı boş (HTTP ${response.statusCode})');
+          }
+          currentUrl = Uri.parse(location);
+          redirectCount++;
+          if (![301, 302, 303, 307, 308].contains(response.statusCode)) {
+            throw Exception('Desteklenmeyen yönlendirme kodu (HTTP ${response.statusCode})');
+          }
+          continue;
+        }
+        if (response.statusCode < 200 || response.statusCode >= 300) {
+          throw Exception('Liste indirilemedi (HTTP ${response.statusCode})');
+        }
+        return utf8.decode(response.bodyBytes, allowMalformed: true);
       }
-      return utf8.decode(response.bodyBytes, allowMalformed: true);
+      throw Exception('Çok fazla yönlendirme (10+ adım)');
+    } on Exception catch (e) {
+      rethrow;
+    } catch (e) {
+      throw Exception('M3U indirme hatası: $e');
     } finally {
       client.close();
     }
