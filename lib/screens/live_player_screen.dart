@@ -419,6 +419,18 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
     return _rowNodes.putIfAbsent(key, () => FocusNode(debugLabel: key));
   }
 
+  /// Sıradaki/önceki satıra odak taşır; satır henüz kurulmadıysa
+  /// geometrik aramaya düşer.
+  void _focusRow(String key, TraversalDirection fallback) {
+    final node = _rowNodes[key];
+    if (node != null && node.context != null) {
+      node.requestFocus();
+      return;
+    }
+    final current = _rowNodes[_selectedKey];
+    current?.focusInDirection(fallback);
+  }
+
   String? _firstRowKey() {
     if (_searchQuery.isNotEmpty) {
       if (_searchResults.isEmpty) return null;
@@ -1473,6 +1485,18 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
           },
           onLeft: _goBackLevel,
           onRight: _focusPlayer,
+          onUp: index == 0
+              ? null
+              : () => _focusRow(
+                    '$prefix-${items[index - 1].id}',
+                    TraversalDirection.up,
+                  ),
+          onDown: index >= items.length - 1
+              ? null
+              : () => _focusRow(
+                    '$prefix-${items[index + 1].id}',
+                    TraversalDirection.down,
+                  ),
           onFocus: () {
             _selectedKey = key;
           },
@@ -1495,6 +1519,8 @@ class _MenuRow extends StatefulWidget {
     this.playing = false,
     this.chevron = false,
     this.onFocus,
+    this.onUp,
+    this.onDown,
   });
 
   final FocusNode node;
@@ -1508,6 +1534,8 @@ class _MenuRow extends StatefulWidget {
   final VoidCallback onLeft;
   final VoidCallback onRight;
   final VoidCallback? onFocus;
+  final VoidCallback? onUp;
+  final VoidCallback? onDown;
 
   @override
   State<_MenuRow> createState() => _MenuRowState();
@@ -1531,11 +1559,21 @@ class _MenuRowState extends State<_MenuRow> {
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.arrowUp) {
-      widget.node.focusInDirection(TraversalDirection.up);
+      final up = widget.onUp;
+      if (up != null) {
+        up();
+      } else {
+        widget.node.focusInDirection(TraversalDirection.up);
+      }
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.arrowDown) {
-      widget.node.focusInDirection(TraversalDirection.down);
+      final down = widget.onDown;
+      if (down != null) {
+        down();
+      } else {
+        widget.node.focusInDirection(TraversalDirection.down);
+      }
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.enter ||
