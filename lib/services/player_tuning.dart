@@ -41,3 +41,6 @@ Future<void> setHwDec(Player player, bool hw) async {
   if (platform == null) return;
   await _setProperty(platform, 'hwdec', hw ? 'auto-safe' : 'no');
 }
+
+/// [setHwDec] için, sınıf içi ada çakışmayan sarmalayıcı.
+Future<void> setHwDecFor(Player player, bool hw) => setHwDec(player, hw);

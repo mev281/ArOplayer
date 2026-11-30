@@ -5,16 +5,14 @@ import 'dart:ui' show ImageFilter;
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:media_kit/media_kit.dart';
-import 'package:media_kit_video/media_kit_video.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../main.dart';
 import '../models/media_item.dart';
 import '../services/epg_service.dart';
 import '../services/l10n.dart';
+import '../services/live_engine.dart';
 import '../services/m3u_parser.dart';
-import '../services/player_tuning.dart';
 import '../services/storage_service.dart';
 import '../widgets/track_picker.dart';
 
@@ -61,8 +59,7 @@ class LivePlayerScreen extends StatefulWidget {
 }
 
 class _LivePlayerScreenState extends State<LivePlayerScreen> {
-  late final Player _player;
-  late final VideoController _controller;
+  late final LiveEngine _engine;
 
   final FocusNode _rootFocus = FocusNode(debugLabel: 'live-root');
   final FocusNode _playerFocus = FocusNode(debugLabel: 'live-player');
@@ -118,19 +115,13 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
   @override
   void initState() {
     super.initState();
-    _player = Player(
-      configuration: const PlayerConfiguration(
-        bufferSize: 16 * 1024 * 1024,
-      ),
-    );
-    _controller = VideoController(_player);
-    unawaited(tunePlayer(_player, live: true));
+    _engine = LiveEngine();
     unawaited(_enableWakelock());
-    _bufferingSub = _player.stream.buffering.listen(_onBuffering);
-    _errorSub = _player.stream.error.listen(_onPlayerError);
-    _completedSub = _player.stream.completed.listen(_onCompleted);
-    _playingSub = _player.stream.playing.listen(_onPlaying);
-    _positionSub = _player.stream.position.listen(_onPosition);
+    _bufferingSub = _engine.buffering.listen(_onBuffering);
+    _errorSub = _engine.error.listen(_onPlayerError);
+    _completedSub = _engine.completed.listen(_onCompleted);
+    _playingSub = _engine.playing.listen(_onPlaying);
+    _positionSub = _engine.position.listen(_onPosition);
     _buildIndex();
     _refreshSubs();
     _refreshFavorites();
@@ -142,8 +133,9 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
       final initial = widget.initialChannel ?? channels.first;
       _current = initial;
       unawaited(
-        _player.open(
-          Media(initial.url, httpHeaders: initial.httpHeaders),
+        _engine.open(
+          initial.url,
+          initial.httpHeaders,
           play: true,
         ),
       );
@@ -185,7 +177,7 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
       node.dispose();
     }
     _rowNodes.clear();
-    _player.dispose();
+    _engine.dispose();
     super.dispose();
   }
 
@@ -298,7 +290,7 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
       if (!mounted) return;
       final current = _current;
       if (current == null) return;
-      _player.open(Media(current.url, httpHeaders: current.httpHeaders));
+      _engine.open(current.url, current.httpHeaders);
     });
   }
 
@@ -483,10 +475,7 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
       _reconnecting = false;
     });
     // Önceki yayın durdurulmadan açılır; kanal geçişi bu yüzden hızlıdır.
-    await _player.open(
-      Media(item.url, httpHeaders: item.httpHeaders),
-      play: true,
-    );
+    await _engine.open(item.url, item.httpHeaders, play: true);
     StorageService.instance.addRecentChannel(item);
     if (item.type == MediaType.live) {
       await StorageService.instance.setLastChannelId(item.id);
@@ -545,13 +534,10 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
     setState(() {
       _hwDec = !_hwDec;
     });
-    await setHwDec(_player, _hwDec);
+    await _engine.setHwDec(_hwDec);
     final current = _current;
     if (current == null) return;
-    await _player.open(
-      Media(current.url, httpHeaders: current.httpHeaders),
-      play: true,
-    );
+    await _engine.open(current.url, current.httpHeaders, play: true);
   }
 
   void _enterFullscreen() {
@@ -610,7 +596,13 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
 
   Future<void> _openAudioPicker() async {
     _barTimer?.cancel();
-    await showAudioPicker(context, _player);
+    final mpv = _engine.mpvPlayer;
+    if (mpv == null) {
+      _openBar();
+      _rootFocus.requestFocus();
+      return;
+    }
+    await showAudioPicker(context, mpv);
     if (!mounted) return;
     _openBar();
     _rootFocus.requestFocus();
@@ -618,7 +610,13 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
 
   Future<void> _openSubtitlePicker() async {
     _barTimer?.cancel();
-    await showSubtitlePicker(context, _player);
+    final mpv = _engine.mpvPlayer;
+    if (mpv == null) {
+      _openBar();
+      _rootFocus.requestFocus();
+      return;
+    }
+    await showSubtitlePicker(context, mpv);
     if (!mounted) return;
     _openBar();
     _rootFocus.requestFocus();
@@ -977,9 +975,7 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
   }
 
   Widget _buildVideo() {
-    final video = Video(
-      controller: _controller,
-      controls: NoVideoControls,
+    final video = _engine.buildVideo(
       fit: _fitMode == 2 ? BoxFit.cover : BoxFit.contain,
     );
     if (_fitMode != 0) return video;
