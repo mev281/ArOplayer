@@ -1460,11 +1460,13 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
           subtitle: _subtitleOf(channel),
           leading: _ChannelLogo(channel: channel),
           playing: playing,
-          trailing: _StarButton(
-            active: StorageService.instance.isFavorite(channel),
-            onTap: () {
-              StorageService.instance.toggleFavorite(channel);
-            },
+          trailing: ExcludeFocus(
+            child: _StarButton(
+              active: StorageService.instance.isFavorite(channel),
+              onTap: () {
+                StorageService.instance.toggleFavorite(channel);
+              },
+            ),
           ),
           onTap: () {
             _onChannelTap(channel);
