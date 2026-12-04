@@ -9,6 +9,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 import '../main.dart';
 import '../models/media_item.dart';
 import '../services/l10n.dart';
+import '../services/live_playback.dart';
 import '../services/player_tuning.dart';
 import '../services/storage_service.dart';
 import '../widgets/track_picker.dart';
@@ -56,6 +57,8 @@ class _VodPlayerScreenState extends State<VodPlayerScreen> {
   @override
   void initState() {
     super.initState();
+    // VOD açıldığında arka plandaki canlı yayın durdurulur.
+    unawaited(LivePlayback.instance.stop());
     _player = Player(
       configuration: const PlayerConfiguration(
         bufferSize: 32 * 1024 * 1024,

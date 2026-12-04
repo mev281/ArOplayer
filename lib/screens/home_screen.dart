@@ -1,11 +1,13 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:media_kit_video/media_kit_video.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../main.dart';
 import '../models/media_item.dart';
 import '../services/l10n.dart';
+import '../services/live_playback.dart';
 import '../services/storage_service.dart';
 import '../services/update_service.dart';
 import '../widgets/update_dialog.dart';
@@ -323,20 +325,57 @@ class _HomeScreenState extends State<HomeScreen> {
       child: Scaffold(
         backgroundColor: kNeonBackground,
         body: SafeArea(
-          child: Row(
-            children: <Widget>[
-              _buildSidebar(),
-              Expanded(
-                child: Focus(
-                  focusNode: _contentFocusNode,
-                  onKeyEvent: _handleContentKey,
-                  child: Container(
-                    color: kNeonBackground,
-                    child: _buildSection(),
-                  ),
-                ),
-              ),
-            ],
+          child: ValueListenableBuilder<bool>(
+            valueListenable: LivePlayback.instance.foreground,
+            builder: (context, foreground, __) {
+              return ValueListenableBuilder<bool>(
+                valueListenable: LivePlayback.instance.hasMedia,
+                builder: (context, hasMedia, _) {
+                  final background = hasMedia && !foreground;
+                  return Stack(
+                    fit: StackFit.expand,
+                    children: <Widget>[
+                      if (background) _buildBackgroundVideo(),
+                      Row(
+                        children: <Widget>[
+                          _buildSidebar(),
+                          Expanded(
+                            child: Focus(
+                              focusNode: _contentFocusNode,
+                              onKeyEvent: _handleContentKey,
+                              child: Container(
+                                color: background
+                                    ? kNeonBackground.withOpacity(0.55)
+                                    : kNeonBackground,
+                                child: _buildSection(),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  );
+                },
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBackgroundVideo() {
+    return IgnorePointer(
+      child: Container(
+        color: Colors.black,
+        child: Center(
+          child: AspectRatio(
+            aspectRatio: 16 / 9,
+            child: Video(
+              controller: LivePlayback.instance.controller,
+              controls: NoVideoControls,
+              fit: BoxFit.contain,
+            ),
           ),
         ),
       ),

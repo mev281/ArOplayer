@@ -5,14 +5,17 @@ import 'dart:ui' show ImageFilter;
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:media_kit/media_kit.dart';
+import 'package:media_kit_video/media_kit_video.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../main.dart';
 import '../models/media_item.dart';
 import '../services/epg_service.dart';
 import '../services/l10n.dart';
-import '../services/live_engine.dart';
+import '../services/live_playback.dart';
 import '../services/m3u_parser.dart';
+import '../services/player_tuning.dart';
 import '../services/storage_service.dart';
 import '../widgets/track_picker.dart';
 
@@ -59,7 +62,8 @@ class LivePlayerScreen extends StatefulWidget {
 }
 
 class _LivePlayerScreenState extends State<LivePlayerScreen> {
-  late final LiveEngine _engine;
+  Player get _player => LivePlayback.instance.player;
+  VideoController get _controller => LivePlayback.instance.controller;
 
   final FocusNode _rootFocus = FocusNode(debugLabel: 'live-root');
   final FocusNode _playerFocus = FocusNode(debugLabel: 'live-player');
@@ -69,6 +73,7 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
   final FocusNode _subtitleFocus = FocusNode(debugLabel: 'live-subtitle');
   final FocusNode _fitFocus = FocusNode(debugLabel: 'live-fit');
   final FocusNode _codecFocus = FocusNode(debugLabel: 'live-codec');
+  final FocusNode _muteFocus = FocusNode(debugLabel: 'live-mute');
   final TextEditingController _searchController = TextEditingController();
   final Map<String, FocusNode> _rowNodes = <String, FocusNode>{};
 
@@ -92,6 +97,8 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
   String _clockText = '';
   int _fitMode = 0;
   bool _hwDec = true;
+  bool _muteOsd = false;
+  Timer? _muteTimer;
 
   int _level = 1;
   String _country = _kAllCountries;
@@ -115,13 +122,13 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
   @override
   void initState() {
     super.initState();
-    _engine = LiveEngine();
+    LivePlayback.instance.foreground.value = true;
     unawaited(_enableWakelock());
-    _bufferingSub = _engine.buffering.listen(_onBuffering);
-    _errorSub = _engine.error.listen(_onPlayerError);
-    _completedSub = _engine.completed.listen(_onCompleted);
-    _playingSub = _engine.playing.listen(_onPlaying);
-    _positionSub = _engine.position.listen(_onPosition);
+    _bufferingSub = _player.stream.buffering.listen(_onBuffering);
+    _errorSub = _player.stream.error.listen(_onPlayerError);
+    _completedSub = _player.stream.completed.listen(_onCompleted);
+    _playingSub = _player.stream.playing.listen(_onPlaying);
+    _positionSub = _player.stream.position.listen(_onPosition);
     _buildIndex();
     _refreshSubs();
     _refreshFavorites();
@@ -130,18 +137,18 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
     _clockTimer = Timer.periodic(const Duration(seconds: 1), _tickClock);
     final channels = _channels;
     if (channels.isNotEmpty) {
-      final initial = widget.initialChannel ?? channels.first;
-      _current = initial;
-      unawaited(
-        _engine.open(
-          initial.url,
-          initial.httpHeaders,
-          play: true,
-        ),
-      );
-      StorageService.instance.addRecentChannel(initial);
-      if (initial.type == MediaType.live) {
-        unawaited(StorageService.instance.setLastChannelId(initial.id));
+      final playing = LivePlayback.instance.current;
+      if (widget.initialChannel == null && playing != null) {
+        // Arka planda devam eden yayın varsa kesintisiz sürer.
+        _current = playing;
+      } else {
+        final initial = widget.initialChannel ?? channels.first;
+        _current = initial;
+        unawaited(LivePlayback.instance.open(initial, play: true));
+        StorageService.instance.addRecentChannel(initial);
+        if (initial.type == MediaType.live) {
+          unawaited(StorageService.instance.setLastChannelId(initial.id));
+        }
       }
     }
     StorageService.instance.changes.addListener(_onStorageChanged);
@@ -159,6 +166,7 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
     _clockTimer?.cancel();
     _reconnectTimer?.cancel();
     _bufferWatchTimer?.cancel();
+    _muteTimer?.cancel();
     _bufferingSub?.cancel();
     _errorSub?.cancel();
     _completedSub?.cancel();
@@ -173,11 +181,13 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
     _subtitleFocus.dispose();
     _fitFocus.dispose();
     _codecFocus.dispose();
+    _muteFocus.dispose();
     for (final node in _rowNodes.values) {
       node.dispose();
     }
     _rowNodes.clear();
-    _engine.dispose();
+    // Oynatıcı kapatılmaz: ana sayfaya dönüldüğünde yayın arkada sürer.
+    LivePlayback.instance.foreground.value = false;
     super.dispose();
   }
 
@@ -290,7 +300,7 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
       if (!mounted) return;
       final current = _current;
       if (current == null) return;
-      _engine.open(current.url, current.httpHeaders);
+      _player.open(Media(current.url, httpHeaders: current.httpHeaders));
     });
   }
 
@@ -411,18 +421,6 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
     return _rowNodes.putIfAbsent(key, () => FocusNode(debugLabel: key));
   }
 
-  /// Sıradaki/önceki satıra odak taşır; satır henüz kurulmadıysa
-  /// geometrik aramaya düşer.
-  void _focusRow(String key, TraversalDirection fallback) {
-    final node = _rowNodes[key];
-    if (node != null && node.context != null) {
-      node.requestFocus();
-      return;
-    }
-    final current = _rowNodes[_selectedKey];
-    current?.focusInDirection(fallback);
-  }
-
   String? _firstRowKey() {
     if (_searchQuery.isNotEmpty) {
       if (_searchResults.isEmpty) return null;
@@ -475,7 +473,7 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
       _reconnecting = false;
     });
     // Önceki yayın durdurulmadan açılır; kanal geçişi bu yüzden hızlıdır.
-    await _engine.open(item.url, item.httpHeaders, play: true);
+    await LivePlayback.instance.open(item, play: true);
     StorageService.instance.addRecentChannel(item);
     if (item.type == MediaType.live) {
       await StorageService.instance.setLastChannelId(item.id);
@@ -534,10 +532,13 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
     setState(() {
       _hwDec = !_hwDec;
     });
-    await _engine.setHwDec(_hwDec);
+    await setHwDec(_player, _hwDec);
     final current = _current;
     if (current == null) return;
-    await _engine.open(current.url, current.httpHeaders, play: true);
+    await _player.open(
+      Media(current.url, httpHeaders: current.httpHeaders),
+      play: true,
+    );
   }
 
   void _enterFullscreen() {
@@ -594,15 +595,54 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
     }
   }
 
+  Future<void> _toggleMute() async {
+    await LivePlayback.instance.toggleMute();
+    if (!mounted) return;
+    final muted = LivePlayback.instance.muted.value;
+    _muteTimer?.cancel();
+    setState(() {
+      _muteOsd = true;
+    });
+    _muteTimer = Timer(const Duration(milliseconds: 1400), () {
+      if (!mounted) return;
+      setState(() {
+        _muteOsd = false;
+      });
+    });
+    _showMuteToast(muted);
+  }
+
+  void _showMuteToast(bool muted) {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+    messenger
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          duration: const Duration(milliseconds: 1400),
+          backgroundColor: Colors.black.withOpacity(0.82),
+          behavior: SnackBarBehavior.floating,
+          content: Text(
+            muted ? t('Ses Kapalı') : t('Ses Açık'),
+            style: const TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+              color: Colors.white,
+            ),
+          ),
+        ),
+      );
+  }
+
+  Future<void> _setVolume(double value) async {
+    await LivePlayback.instance.setVolume(value);
+    if (!mounted) return;
+    setState(() {});
+  }
+
   Future<void> _openAudioPicker() async {
     _barTimer?.cancel();
-    final mpv = _engine.mpvPlayer;
-    if (mpv == null) {
-      _openBar();
-      _rootFocus.requestFocus();
-      return;
-    }
-    await showAudioPicker(context, mpv);
+    await showAudioPicker(context, _player);
     if (!mounted) return;
     _openBar();
     _rootFocus.requestFocus();
@@ -610,13 +650,7 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
 
   Future<void> _openSubtitlePicker() async {
     _barTimer?.cancel();
-    final mpv = _engine.mpvPlayer;
-    if (mpv == null) {
-      _openBar();
-      _rootFocus.requestFocus();
-      return;
-    }
-    await showSubtitlePicker(context, mpv);
+    await showSubtitlePicker(context, _player);
     if (!mounted) return;
     _openBar();
     _rootFocus.requestFocus();
@@ -751,6 +785,10 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
       Navigator.of(context).maybePop();
       return KeyEventResult.handled;
     }
+    if (key == LogicalKeyboardKey.space) {
+      unawaited(_toggleMute());
+      return KeyEventResult.handled;
+    }
     if (!_fullscreen) return KeyEventResult.ignored;
     if (key == LogicalKeyboardKey.arrowUp || key == LogicalKeyboardKey.pageUp) {
       _stepChannel(-1);
@@ -764,7 +802,6 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
     if (key == LogicalKeyboardKey.enter ||
         key == LogicalKeyboardKey.numpadEnter ||
         key == LogicalKeyboardKey.select ||
-        key == LogicalKeyboardKey.space ||
         key == LogicalKeyboardKey.gameButtonA) {
       _toggleBar();
       return KeyEventResult.handled;
@@ -775,10 +812,13 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
   KeyEventResult _handlePlayerKey(FocusNode node, KeyEvent event) {
     if (event is KeyUpEvent) return KeyEventResult.ignored;
     final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.space) {
+      unawaited(_toggleMute());
+      return KeyEventResult.handled;
+    }
     if (key == LogicalKeyboardKey.enter ||
         key == LogicalKeyboardKey.numpadEnter ||
         key == LogicalKeyboardKey.select ||
-        key == LogicalKeyboardKey.space ||
         key == LogicalKeyboardKey.gameButtonA) {
       _enterFullscreen();
       return KeyEventResult.handled;
@@ -920,6 +960,43 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
           fit: StackFit.expand,
           children: <Widget>[
             _buildVideo(),
+            if (_muteOsd)
+              Center(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 18,
+                    vertical: 12,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withOpacity(0.78),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: kNeonBorder),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Icon(
+                        LivePlayback.instance.muted.value
+                            ? Icons.volume_off_rounded
+                            : Icons.volume_up_rounded,
+                        size: 20,
+                        color: kNeonCyan,
+                      ),
+                      const SizedBox(width: 10),
+                      Text(
+                        LivePlayback.instance.muted.value
+                            ? t('Ses Kapalı')
+                            : t('Ses Açık'),
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             if (_buffering && !_reconnecting)
               const Center(
                 child: SizedBox(
@@ -975,7 +1052,9 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
   }
 
   Widget _buildVideo() {
-    final video = _engine.buildVideo(
+    final video = Video(
+      controller: _controller,
+      controls: NoVideoControls,
       fit: _fitMode == 2 ? BoxFit.cover : BoxFit.contain,
     );
     if (_fitMode != 0) return video;
@@ -1118,6 +1197,45 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
                                 ),
                               ),
                               const SizedBox(width: 10),
+                              _BarIconButton(
+                                node: _muteFocus,
+                                label: LivePlayback.instance.muted.value
+                                    ? t('Sesi Aç')
+                                    : t('Sesi Kapat'),
+                                icon: LivePlayback.instance.muted.value
+                                    ? Icons.volume_off_rounded
+                                    : Icons.volume_up_rounded,
+                                onTap: () {
+                                  unawaited(_toggleMute());
+                                },
+                              ),
+                              const SizedBox(width: 6),
+                              SizedBox(
+                                width: 108,
+                                child: SliderTheme(
+                                  data: SliderTheme.of(context).copyWith(
+                                    trackHeight: 3,
+                                    activeTrackColor: kNeonCyan,
+                                    inactiveTrackColor: kNeonBorder,
+                                    thumbColor: kNeonCyan,
+                                    overlayShape: const RoundSliderOverlayShape(
+                                      overlayRadius: 12,
+                                    ),
+                                    thumbShape: const RoundSliderThumbShape(
+                                      enabledThumbRadius: 6,
+                                    ),
+                                  ),
+                                  child: Slider(
+                                    value: LivePlayback.instance.volume.value,
+                                    min: 0,
+                                    max: 100,
+                                    onChanged: (value) {
+                                      unawaited(_setVolume(value));
+                                    },
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
                               _BarIconButton(
                                 node: _audioFocus,
                                 label: t('Ses Dili'),
@@ -1481,18 +1599,6 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
           },
           onLeft: _goBackLevel,
           onRight: _focusPlayer,
-          onUp: index == 0
-              ? null
-              : () => _focusRow(
-                    '$prefix-${items[index - 1].id}',
-                    TraversalDirection.up,
-                  ),
-          onDown: index >= items.length - 1
-              ? null
-              : () => _focusRow(
-                    '$prefix-${items[index + 1].id}',
-                    TraversalDirection.down,
-                  ),
           onFocus: () {
             _selectedKey = key;
           },
@@ -1515,8 +1621,6 @@ class _MenuRow extends StatefulWidget {
     this.playing = false,
     this.chevron = false,
     this.onFocus,
-    this.onUp,
-    this.onDown,
   });
 
   final FocusNode node;
@@ -1530,8 +1634,6 @@ class _MenuRow extends StatefulWidget {
   final VoidCallback onLeft;
   final VoidCallback onRight;
   final VoidCallback? onFocus;
-  final VoidCallback? onUp;
-  final VoidCallback? onDown;
 
   @override
   State<_MenuRow> createState() => _MenuRowState();
@@ -1555,21 +1657,11 @@ class _MenuRowState extends State<_MenuRow> {
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.arrowUp) {
-      final up = widget.onUp;
-      if (up != null) {
-        up();
-      } else {
-        widget.node.focusInDirection(TraversalDirection.up);
-      }
+      widget.node.focusInDirection(TraversalDirection.up);
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.arrowDown) {
-      final down = widget.onDown;
-      if (down != null) {
-        down();
-      } else {
-        widget.node.focusInDirection(TraversalDirection.down);
-      }
+      widget.node.focusInDirection(TraversalDirection.down);
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.enter ||

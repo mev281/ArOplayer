@@ -14,6 +14,7 @@ Future<void> _setProperty(dynamic platform, String key, String value) async {
 Future<void> tunePlayer(Player player, {required bool live}) async {
   final dynamic platform = player.platform;
   if (platform == null) return;
+  await _setProperty(platform, 'user-agent', 'Lavf/60.3.100');
   if (live) {
     await _setProperty(platform, 'cache-secs', '15');
     await _setProperty(platform, 'demuxer-readahead-secs', '15');
@@ -22,8 +23,6 @@ Future<void> tunePlayer(Player player, {required bool live}) async {
     await _setProperty(platform, 'network-timeout', '15');
     await _setProperty(platform, 'cache-pause-initial', 'no');
     await _setProperty(platform, 'cache-pause-wait', '1');
-    await _setProperty(platform, 'demuxer-lavf-analyzeduration', '1');
-    await _setProperty(platform, 'demuxer-lavf-probesize', '500000');
     return;
   }
   await _setProperty(platform, 'cache-secs', '30');
@@ -31,8 +30,6 @@ Future<void> tunePlayer(Player player, {required bool live}) async {
   await _setProperty(platform, 'demuxer-max-back-bytes', '5242880');
   await _setProperty(platform, 'demuxer-max-bytes', '33554432');
   await _setProperty(platform, 'network-timeout', '15');
-  await _setProperty(platform, 'demuxer-lavf-analyzeduration', '1');
-  await _setProperty(platform, 'demuxer-lavf-probesize', '500000');
 }
 
 /// Donanım (HW) / yazılım (SW) kod çözücü seçimini uygular.
@@ -41,6 +38,3 @@ Future<void> setHwDec(Player player, bool hw) async {
   if (platform == null) return;
   await _setProperty(platform, 'hwdec', hw ? 'auto-safe' : 'no');
 }
-
-/// [setHwDec] için, sınıf içi ada çakışmayan sarmalayıcı.
-Future<void> setHwDecFor(Player player, bool hw) => setHwDec(player, hw);
