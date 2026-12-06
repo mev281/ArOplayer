@@ -35,57 +35,75 @@ object M3uParser {
     )
 
     fun parse(text: String): List<Channel> {
-        val channels = ArrayList<Channel>()
+        val channels = ArrayList<Channel>(1024)
+        val groupCache = HashMap<String, GroupInfo>(64)
         var pendingName: String? = null
         var pendingLogo: String? = null
         var pendingGroup: String? = null
         var index = 0
 
-        text.lineSequence().forEach { rawLine ->
+        for (rawLine in text.lineSequence()) {
             val line = rawLine.trim()
-            when {
-                line.isEmpty() -> Unit
+            if (line.isEmpty()) continue
 
-                line.startsWith("#EXTINF", ignoreCase = true) -> {
+            if (line[0] == '#') {
+                if (line.length > 7 && line.startsWith("#EXTINF", ignoreCase = true)) {
                     val attrs = line.substringAfter(':', "")
                     pendingLogo = attr(attrs, "tvg-logo")
                     pendingGroup = attr(attrs, "group-title")
                     pendingName = attrs.substringAfterLast(',', "").trim()
                         .ifBlank { attr(attrs, "tvg-name") ?: "Kanal" }
                 }
-
-                line.startsWith("#") -> Unit
-
-                else -> {
-                    index++
-                    val name = pendingName ?: "Kanal $index"
-                    val group = pendingGroup?.takeIf { it.isNotBlank() } ?: "Genel"
-                    channels.add(build(index, name, line, pendingLogo, group))
-                    pendingName = null
-                    pendingLogo = null
-                    pendingGroup = null
-                }
+                continue
             }
+
+            index++
+            val name = pendingName ?: "Kanal $index"
+            val group = pendingGroup?.takeIf { it.isNotBlank() } ?: "Genel"
+            val info = groupCache.getOrPut(group) {
+                GroupInfo(groupKind(group), Taxonomy.countryCode(group), Taxonomy.subKey(group))
+            }
+            channels.add(build(index, name, line, pendingLogo, group, info))
+            pendingName = null
+            pendingLogo = null
+            pendingGroup = null
         }
         return channels
     }
+
+    /** Grup başına bir kez hesaplanan türetilmiş bilgiler. */
+    private class GroupInfo(
+        val kind: MediaKind?,
+        val country: String?,
+        val sub: String
+    )
 
     private fun build(
         index: Int,
         name: String,
         url: String,
         logo: String?,
-        group: String
+        group: String,
+        info: GroupInfo
     ): Channel {
-        val kind = kindOf(name, url, group)
+        val kind = kindOf(name, url, group, info.kind)
         val year = yearOf(name)
-        val seasonEpisode = if (kind == MediaKind.SERIES) seasonEpisodeOf(name) else null
-        val seriesName = if (kind == MediaKind.SERIES) {
-            SERIES_PATTERN.replace(name, "").trim().trimEnd('-', '.', ':').trim()
-                .ifBlank { name }
-        } else {
-            null
+
+        var season: Int? = null
+        var episode: Int? = null
+        var seriesName: String? = null
+        if (kind == MediaKind.SERIES) {
+            val se = seasonEpisodeOf(name)
+            season = se?.first
+            episode = se?.second
+            seriesName = if (se != null) {
+                SERIES_PATTERN.replace(name, "").trim().trimEnd('-', '.', ':').trim()
+                    .ifBlank { name }
+            } else {
+                name
+            }
         }
+
         return Channel(
             name = name,
             url = url,
@@ -96,17 +114,21 @@ object M3uParser {
             year = year,
             poster = logo,
             seriesName = seriesName,
-            season = seasonEpisode?.first,
-            episode = seasonEpisode?.second,
-            country = Taxonomy.countryCodeOf(group, name)
+            season = season,
+            episode = episode,
+            country = info.country ?: Taxonomy.countryCodeOf(null, name),
+            sub = info.sub
         )
     }
 
     /** URL, grup adı ve kanal adına bakarak içerik türünü belirler. */
-    fun kindOf(name: String, url: String, group: String): MediaKind {
+    fun kindOf(
+        name: String,
+        url: String,
+        group: String,
+        groupKind: MediaKind? = null
+    ): MediaKind {
         val lowerUrl = url.lowercase()
-        val upperGroup = group.uppercase()
-        val upperName = name.uppercase()
 
         if (lowerUrl.contains("/series/") || lowerUrl.contains("/serie/")) {
             return MediaKind.SERIES
@@ -119,12 +141,23 @@ object M3uParser {
         ) {
             return MediaKind.SERIES
         }
-        if (SERIES_GROUPS.any { upperGroup.contains(it) }) return MediaKind.SERIES
-        if (MOVIE_GROUPS.any { upperGroup.contains(it) }) return MediaKind.VOD
+
+        val fromGroup = groupKind ?: groupKind(group)
+        if (fromGroup != null) return fromGroup
+
+        val upperName = name.uppercase()
         if (SERIES_WORDS.any { upperName.contains(it) }) return MediaKind.SERIES
         if (MOVIE_WORDS.any { upperName.contains(it) }) return MediaKind.VOD
         if (VOD_EXTS.any { lowerUrl.substringBefore('?').endsWith(it) }) return MediaKind.VOD
         return MediaKind.LIVE
+    }
+
+    /** Yalnızca grup adından içerik türü; belirsizse null. */
+    private fun groupKind(group: String): MediaKind? {
+        val upperGroup = group.uppercase()
+        if (SERIES_GROUPS.any { upperGroup.contains(it) }) return MediaKind.SERIES
+        if (MOVIE_GROUPS.any { upperGroup.contains(it) }) return MediaKind.VOD
+        return null
     }
 
     /** Başlıktan yayın yılını çıkarır. */

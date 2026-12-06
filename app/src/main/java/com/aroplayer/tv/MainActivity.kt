@@ -12,7 +12,8 @@ class MainActivity : AppCompatActivity() {
         TrustAllSslHelper.applyIpv4Preference()
         TrustAllSslHelper.install()
         super.onCreate(savedInstanceState)
-        val next = if (Store.hasPlaylist(this)) HomeActivity::class.java else SetupActivity::class.java
+        val next = if (Store.hasPlaylistFast(this)) HomeActivity::class.java
+        else SetupActivity::class.java
         startActivity(Intent(this, next))
         finish()
     }

@@ -66,6 +66,8 @@ object Store {
                     .put("seriesName", c.seriesName ?: "")
                     .put("season", c.season ?: 0)
                     .put("episode", c.episode ?: 0)
+                    .put("country", c.country ?: "")
+                    .put("sub", c.sub)
             )
         }
         prefs(context).edit()
@@ -98,7 +100,9 @@ object Store {
                     poster = o.optString("poster").ifBlank { null },
                     seriesName = o.optString("seriesName").ifBlank { null },
                     season = o.optInt("season", 0).takeIf { it > 0 },
-                    episode = o.optInt("episode", 0).takeIf { it > 0 }
+                    episode = o.optInt("episode", 0).takeIf { it > 0 },
+                    country = o.optString("country").ifBlank { null },
+                    sub = o.optString("sub").ifBlank { "national" }
                 )
             )
         }
@@ -107,6 +111,15 @@ object Store {
     }
 
     fun hasPlaylist(context: Context): Boolean = loadPlaylist(context) != null
+
+    /**
+     * Kayıtlı liste var mı — tam JSON ayrıştırması yapmadan.
+     * Açılışta 93k kanalı iki kez ayrıştırmayı önler.
+     */
+    fun hasPlaylistFast(context: Context): Boolean {
+        val raw = prefs(context).getString(K_PLAYLIST, null) ?: return false
+        return raw.length > 4
+    }
 
     fun clearPlaylist(context: Context) {
         prefs(context).edit().remove(K_PLAYLIST).remove(K_SOURCE).apply()

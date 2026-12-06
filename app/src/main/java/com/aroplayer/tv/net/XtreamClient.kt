@@ -3,6 +3,7 @@ package com.aroplayer.tv.net
 import android.util.Base64
 import com.aroplayer.tv.data.Channel
 import com.aroplayer.tv.data.MediaKind
+import com.aroplayer.tv.data.Taxonomy
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
@@ -34,7 +35,12 @@ object XtreamClient {
                     logo = obj.optString("stream_icon").takeIf { it.isNotBlank() },
                     group = categories[obj.optString("category_id")] ?: "Genel",
                     key = "xc|$id",
-                    kind = MediaKind.LIVE
+                    kind = MediaKind.LIVE,
+                    country = Taxonomy.countryCodeOf(
+                        categories[obj.optString("category_id")],
+                        obj.optString("name")
+                    ),
+                    sub = Taxonomy.subKey(categories[obj.optString("category_id")] ?: "Genel")
                 )
             )
         }
@@ -66,7 +72,12 @@ object XtreamClient {
                     kind = MediaKind.VOD,
                     year = obj.optString("year").toIntOrNull()
                         ?: M3uParser.yearOf(name),
-                    poster = obj.optString("stream_icon").takeIf { it.isNotBlank() }
+                    poster = obj.optString("stream_icon").takeIf { it.isNotBlank() },
+                    country = Taxonomy.countryCodeOf(
+                        categories[obj.optString("category_id")],
+                        name
+                    ),
+                    sub = Taxonomy.subKey(categories[obj.optString("category_id")] ?: "Filmler")
                 )
             )
         }

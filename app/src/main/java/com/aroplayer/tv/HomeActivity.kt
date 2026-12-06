@@ -2,6 +2,8 @@ package com.aroplayer.tv
 
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.Gravity
@@ -32,6 +34,7 @@ import com.aroplayer.tv.ui.PosterAdapter
 import com.aroplayer.tv.ui.TreeAdapter
 import com.aroplayer.tv.ui.TreeItem
 import com.aroplayer.tv.update.UpdateChecker
+import java.util.concurrent.Executors
 
 class HomeActivity : AppCompatActivity() {
 
@@ -64,6 +67,18 @@ class HomeActivity : AppCompatActivity() {
     private var currentIndex = -1
     private var activeTab = 0
 
+    /** Liste arka planda hazırlanana kadar filtreleme yapılmaz. */
+    private var ready = false
+    private lateinit var homeLoading: View
+    private lateinit var homeLoadingText: TextView
+
+    private var liveCountryList: List<Pair<String, Int>> = emptyList()
+    private var movieCountryList: List<Pair<String, Int>> = emptyList()
+    private var seriesCountryList: List<Pair<String, Int>> = emptyList()
+
+    private val io = Executors.newSingleThreadExecutor()
+    private val main = Handler(Looper.getMainLooper())
+
     private var movieSortNewest = true
     private var seriesSortNewest = true
     private var movieQuery = ""
@@ -78,25 +93,66 @@ class HomeActivity : AppCompatActivity() {
         I18n.load(this)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-        val loaded = Store.loadPlaylist(this)
-        if (loaded == null) {
+        if (!Store.hasPlaylistFast(this)) {
             startActivity(Intent(this, SetupActivity::class.java))
             finish()
             return
         }
-        playlist = loaded
-        favorites = Store.favorites(this).toMutableSet()
+
         setContentView(R.layout.activity_home)
 
         bindViews()
         setupTabs()
-        setupLive()
-        setupVod()
+        setupLiveShell()
+        setupVodShell()
         setupSettings()
         applyAspect()
         selectTab(0)
+        loadAsync()
 
         UpdateChecker.check(this)
+    }
+
+    /**
+     * 93.000+ kanallık listelerde okuma, ayrıştırma, ülke hesabı ve tüm
+     * türetilmiş listeler arka plan iş parçacığında hazırlanır; UI thread'de
+     * yalnızca hazır listeler adaptörlere bağlanır.
+     */
+    private fun loadAsync() {
+        homeLoading.visibility = View.VISIBLE
+        homeLoadingText.text = I18n.t("loading")
+        io.execute {
+            val loaded = Store.loadPlaylist(this)
+            if (loaded == null) {
+                main.post {
+                    if (isFinishing) return@post
+                    startActivity(Intent(this, SetupActivity::class.java))
+                    finish()
+                }
+                return@execute
+            }
+            val favs = Store.favorites(this)
+            val liveCountries = Taxonomy.countriesIn(loaded.live)
+            val movieCountries = Taxonomy.countriesIn(loaded.movies)
+            val seriesCountries = Taxonomy.countriesIn(loaded.series)
+
+            main.post {
+                if (isFinishing) return@post
+                playlist = loaded
+                favorites = favs.toMutableSet()
+                liveCountryList = liveCountries
+                movieCountryList = movieCountries
+                seriesCountryList = seriesCountries
+                ready = true
+                homeLoading.visibility = View.GONE
+                rebuildTree()
+                applyTreeFilter("all")
+                rebuildCountryBars()
+                refreshMovies()
+                refreshSeries()
+                treeList.requestFocus()
+            }
+        }
     }
 
     private fun bindViews() {
@@ -115,6 +171,8 @@ class HomeActivity : AppCompatActivity() {
         tabSettings = findViewById(R.id.tabSettings)
         vodCountryBar = findViewById(R.id.vodCountryBar)
         seriesCountryBar = findViewById(R.id.seriesCountryBar)
+        homeLoading = findViewById(R.id.homeLoading)
+        homeLoadingText = findViewById(R.id.homeLoadingText)
     }
 
     private fun setupTabs() {
@@ -148,26 +206,28 @@ class HomeActivity : AppCompatActivity() {
 
     // ---------------------------------------------------------------- canlı tv
 
-    private fun setupLive() {
+    private fun setupLiveShell() {
         treeList.layoutManager = LinearLayoutManager(this)
         channelList.layoutManager = LinearLayoutManager(this)
+        treeList.setHasFixedSize(true)
+        channelList.setHasFixedSize(true)
+        treeList.setItemViewCacheSize(30)
+        channelList.setItemViewCacheSize(30)
 
         treeAdapter = TreeAdapter { index, item -> onTreePicked(index, item) }
         channelAdapter = ChannelAdapter { index, channel -> onChannelPicked(index, channel) }
 
         treeList.adapter = treeAdapter
         channelList.adapter = channelAdapter
-
-        rebuildTree()
-        applyTreeFilter("all")
     }
 
     private fun rebuildTree() {
+        if (!ready) return
         val items = ArrayList<TreeItem>()
         items.add(TreeItem(I18n.t("favorites"), 0, "fav"))
         items.add(TreeItem(I18n.t("all"), 0, "all"))
 
-        val countries = Taxonomy.countriesIn(playlist.live)
+        val countries = liveCountryList
         for ((code, count) in countries) {
             val expanded = expandedCountry == code
             items.add(
@@ -220,6 +280,7 @@ class HomeActivity : AppCompatActivity() {
         channel.country ?: Taxonomy.countryCodeOf(channel.group, channel.name)
 
     private fun applyTreeFilter(key: String) {
+        if (!ready) return
         val list = when {
             key == "fav" -> playlist.live.filter { favorites.contains(it.key) }
             key == "all" -> playlist.live
@@ -233,7 +294,7 @@ class HomeActivity : AppCompatActivity() {
                 val sub = parts[2]
                 playlist.live.filter {
                     countryOf(it) == code &&
-                        (sub == "all" || Taxonomy.subKey(it.group) == sub)
+                        (sub == "all" || it.sub == sub)
                 }
             }
             else -> playlist.live
@@ -262,9 +323,13 @@ class HomeActivity : AppCompatActivity() {
 
     // ------------------------------------------------------------ film / dizi
 
-    private fun setupVod() {
+    private fun setupVodShell() {
         posterGrid.layoutManager = GridLayoutManager(this, 5)
         seriesGrid.layoutManager = GridLayoutManager(this, 5)
+        posterGrid.setHasFixedSize(true)
+        seriesGrid.setHasFixedSize(true)
+        posterGrid.setItemViewCacheSize(30)
+        seriesGrid.setItemViewCacheSize(30)
 
         movieAdapter = PosterAdapter { _, channel -> playVod(channel) }
         seriesAdapter = PosterAdapter { _, channel -> openSeries(channel) }
@@ -322,14 +387,15 @@ class HomeActivity : AppCompatActivity() {
 
     /** Filmler ve Diziler için ülke seçim çubuklarını doldurur. */
     private fun rebuildCountryBars() {
-        buildCountryChips(vodCountryBar, Taxonomy.countriesIn(playlist.movies), vodCountry) { code ->
+        if (!ready) return
+        buildCountryChips(vodCountryBar, movieCountryList, vodCountry) { code ->
             vodCountry = code
             rebuildCountryBars()
             refreshMovies()
         }
         buildCountryChips(
             seriesCountryBar,
-            Taxonomy.countriesIn(playlist.series),
+            seriesCountryList,
             seriesCountry
         ) { code ->
             seriesCountry = code
@@ -406,6 +472,7 @@ class HomeActivity : AppCompatActivity() {
     }
 
     private fun refreshMovies() {
+        if (!ready) return
         val filtered = playlist.movies.filter { channel ->
             val countryOk = vodCountry == null || countryOf(channel) == vodCountry
             val yearOk = if (yearFrom == 0 && yearTo == 0) true else {
@@ -427,6 +494,7 @@ class HomeActivity : AppCompatActivity() {
     }
 
     private fun refreshSeries() {
+        if (!ready) return
         val cards = playlist.series
             .filter { seriesCountry == null || countryOf(it) == seriesCountry }
             .groupBy { it.seriesName ?: it.name }
@@ -583,7 +651,7 @@ class HomeActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (::favorites.isInitialized) {
+        if (ready && ::favorites.isInitialized) {
             favorites = Store.favorites(this).toMutableSet()
             if (activeTab == 0) applyTreeFilter(currentTreeKey)
         }
@@ -591,6 +659,7 @@ class HomeActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        io.shutdown()
         if (isFinishing) {
             PlayerHub.release()
         }

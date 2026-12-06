@@ -79,6 +79,20 @@ object Taxonomy {
         "national" to listOf("ULUSAL", "GENEL", "GENERAL", "NATIONAL", "MAIN", "YEREL")
     )
 
+    /** Ülke adı (büyük harf) -> kod; tam ad eşleşmesi için O(1) arama. */
+    private val LABEL_TO_CODE: Map<String, String> by lazy {
+        COUNTRIES.entries.associate { it.value.uppercase() to it.key }
+    }
+
+    /** Ülke etiketleri, uzundan kısa doğru; ad içinde arama için. */
+    private val LABELS_BY_LENGTH: List<Pair<String, String>> by lazy {
+        COUNTRIES.entries
+            .map { it.value.uppercase() to it.key }
+            .sortedByDescending { it.first.length }
+    }
+
+    private val SEPARATORS = charArrayOf(':', '|', '-', '_')
+
     /** Grup adından ülke kodunu çıkarır; bulunamazsa null. */
     fun countryCode(group: String): String? = prefixCode(group)
 
@@ -91,31 +105,32 @@ object Taxonomy {
         prefixCode(name.orEmpty())?.let { return it }
         val upper = name.orEmpty().uppercase()
         if (upper.isNotBlank()) {
-            for ((code, label) in COUNTRIES) {
-                if (upper.contains(label.uppercase())) return code
+            for ((label, code) in LABELS_BY_LENGTH) {
+                if (upper.contains(label)) return code
             }
         }
         return null
     }
 
+    /**
+     * Ön ek kodunu tek adımda bulur: ilk ayırıcıya (`:` `|` `-` `_` boşluk)
+     * kadar olan 2-3 karakterlik baş kısım ülke tablosunda aranır.
+     * Döngü yok, karmaşıklık O(1).
+     */
     private fun prefixCode(source: String): String? {
         val trimmed = source.trim()
         if (trimmed.isEmpty()) return null
-        val head = trimmed.substringBefore(':').substringBefore('|')
-            .substringBefore('-').substringBefore('_').trim().uppercase()
-        if (head.length in 2..3 && COUNTRIES.containsKey(head)) return head
         val upper = trimmed.uppercase()
-        for (code in COUNTRIES.keys) {
-            if (upper.startsWith("$code:") || upper.startsWith("$code|") ||
-                upper.startsWith("$code -") || upper.startsWith("${code}_")
-            ) {
-                return code
-            }
+
+        var end = 0
+        val limit = minOf(upper.length, 4)
+        while (end < limit && upper[end] !in SEPARATORS && upper[end] != ' ') end++
+        if (end in 2..3) {
+            val head = upper.substring(0, end)
+            if (COUNTRIES.containsKey(head)) return head
         }
-        for ((code, label) in COUNTRIES) {
-            if (upper == label.uppercase()) return code
-        }
-        return null
+
+        return LABEL_TO_CODE[upper]
     }
 
     /** GB ve UK aynı ülkeyi gösterir; tek kodda birleştirilir. */
