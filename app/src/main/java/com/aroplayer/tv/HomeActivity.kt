@@ -15,6 +15,7 @@ import com.aroplayer.tv.data.Store
 import com.aroplayer.tv.player.PlayerHub
 import com.aroplayer.tv.ui.CategoryAdapter
 import com.aroplayer.tv.ui.ChannelAdapter
+import com.aroplayer.tv.update.UpdateChecker
 
 class HomeActivity : AppCompatActivity() {
 
@@ -76,6 +77,8 @@ class HomeActivity : AppCompatActivity() {
         homeStatus.visibility = View.VISIBLE
         homeStatus.text = "${playlist.channels.size} kanal"
         categoryList.requestFocus()
+
+        UpdateChecker.check(this)
     }
 
     private fun showChannels(group: String?) {
