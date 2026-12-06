@@ -86,8 +86,8 @@ object Taxonomy {
         if (head.length in 2..3 && COUNTRIES.containsKey(head)) return head
         val upper = group.uppercase()
         for (code in COUNTRIES.keys) {
-            if (upper.startsWith("$code:") || upper.startsWith("$code|") ||
-                upper.startsWith("$code -") || upper.startsWith("$code_")
+            if (                upper.startsWith("$code:") || upper.startsWith("$code|") ||
+                upper.startsWith("$code -") || upper.startsWith("${code}_")
             ) {
                 return code
             }
