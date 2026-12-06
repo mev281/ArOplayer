@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ArOplayer</string>
+    <string name="setup_title">ArOplayer Kurulum</string>
+    <string name="tab_m3u">M3U / Kısa Link</string>
+    <string name="tab_xtream">Xtream Codes</string>
+    <string name="tab_panel">Uzaktan Panel</string>
+    <string name="hint_m3u">M3U veya kısa link adresi</string>
+    <string name="hint_server">Sunucu adresi (http://host:port)</string>
+    <string name="hint_user">Kullanıcı adı</string>
+    <string name="hint_pass">Şifre</string>
+    <string name="action_load">Yükle</string>
+    <string name="action_refresh">Panelden Yenile</string>
+    <string name="action_save">Kaydet ve Başla</string>
+    <string name="device_id">Cihaz Kimliği</string>
+    <string name="loading">Yükleniyor…</string>
+    <string name="channels">Kanallar</string>
+    <string name="categories">Kategoriler</string>
+</resources>

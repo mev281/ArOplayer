@@ -1,0 +1,87 @@
+name: Build Android
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build Release APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Configure release signing
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          test -n "$KS_B64" && test -n "$KS_PASS"
+          echo "$KS_B64" | base64 -d > app/aroplayer-release.p12
+          ls -l app/aroplayer-release.p12
+
+      - name: Build release APK
+        env:
+          KS_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: gradle :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Verify signature (v1 + v2, not debug)
+        run: |
+          APK=app/build/outputs/apk/release/app-release.apk
+          test -f "$APK"
+          APKSIGNER=$(ls -d $ANDROID_HOME/build-tools/*/ | sort -V | tail -1)apksigner
+          OUT=$($APKSIGNER verify --verbose --print-certs "$APK")
+          echo "$OUT"
+          echo "$OUT" | grep -q "Verified using v1 scheme (JAR signing): true"
+          echo "$OUT" | grep -q "Verified using v2 scheme (APK Signature Scheme v2): true"
+          if echo "$OUT" | grep -q "CN=Android Debug"; then echo "Debug key detected"; exit 1; fi
+
+      - name: Rename APK
+        run: cp app/build/outputs/apk/release/app-release.apk ArOplayer.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ArOplayer-apk
+          path: ArOplayer.apk
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download artifact
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Check file
+        run: ls -la dist && test -f dist/ArOplayer.apk
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: ArOplayer ${{ github.ref_name }}
+          files: dist/ArOplayer.apk
