@@ -2,6 +2,7 @@ package com.aroplayer.tv.data
 
 import android.content.Context
 import android.provider.Settings
+import com.aroplayer.tv.net.M3uParser
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
@@ -76,38 +77,77 @@ object Store {
             .apply()
     }
 
-    fun loadPlaylist(context: Context): Playlist? {
+    fun loadPlaylist(context: Context): Playlist? = load(context, migrate = false)
+
+    /**
+     * Eski sürümlerde kaydedilmiş listelerde `country`, `sub` veya `kind`
+     * alanları boş olabilir; bu yüzden ülke ağacı ve kanal listesi boş açılır.
+     * Eksik alanlar burada yeniden hesaplanır ve liste düzeltilmiş haliyle
+     * tekrar kaydedilir. Arka plan iş parçacığında çağrılmalıdır.
+     */
+    fun loadPlaylistMigrated(context: Context): Playlist? = load(context, migrate = true)
+
+    private fun load(context: Context, migrate: Boolean): Playlist? {
         val raw = prefs(context).getString(K_PLAYLIST, null) ?: return null
         val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return null
         if (arr.length() == 0) return null
         val channels = ArrayList<Channel>(arr.length())
+        var changed = false
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
             val url = o.optString("url")
             if (url.isBlank()) continue
-            val kind = runCatching {
-                MediaKind.valueOf(o.optString("kind", MediaKind.LIVE.name))
-            }.getOrDefault(MediaKind.LIVE)
+            val name = o.optString("name").ifBlank { "Kanal" }
+            val group = o.optString("group").ifBlank { "Genel" }
+
+            val kindRaw = o.optString("kind")
+            var kind = runCatching { MediaKind.valueOf(kindRaw) }
+                .getOrDefault(MediaKind.LIVE)
+            if (migrate && kindRaw.isBlank()) {
+                kind = M3uParser.kindOf(name, url, group)
+                changed = true
+            }
+
+            var country = o.optString("country").ifBlank { null }
+            if (migrate && country == null) {
+                country = Taxonomy.countryCodeOf(group, name)
+                if (country != null) changed = true
+            }
+
+            var sub = o.optString("sub").ifBlank { null }
+            if (migrate && sub == null) {
+                sub = Taxonomy.subKey(group)
+                changed = true
+            }
+
+            var seriesName = o.optString("seriesName").ifBlank { null }
+            if (migrate && seriesName == null && kind == MediaKind.SERIES) {
+                seriesName = name
+                changed = true
+            }
+
             channels.add(
                 Channel(
-                    name = o.optString("name").ifBlank { "Kanal" },
+                    name = name,
                     url = url,
                     logo = o.optString("logo").ifBlank { null },
-                    group = o.optString("group").ifBlank { "Genel" },
+                    group = group,
                     key = o.optString("key").ifBlank { url },
                     kind = kind,
                     year = o.optInt("year", 0).takeIf { it > 0 },
                     poster = o.optString("poster").ifBlank { null },
-                    seriesName = o.optString("seriesName").ifBlank { null },
+                    seriesName = seriesName,
                     season = o.optInt("season", 0).takeIf { it > 0 },
                     episode = o.optInt("episode", 0).takeIf { it > 0 },
-                    country = o.optString("country").ifBlank { null },
-                    sub = o.optString("sub").ifBlank { "national" }
+                    country = country,
+                    sub = sub ?: "national"
                 )
             )
         }
         if (channels.isEmpty()) return null
-        return Playlist(channels, prefs(context).getString(K_SOURCE, "") ?: "")
+        val playlist = Playlist(channels, prefs(context).getString(K_SOURCE, "") ?: "")
+        if (migrate && changed) savePlaylist(context, playlist)
+        return playlist
     }
 
     fun hasPlaylist(context: Context): Boolean = loadPlaylist(context) != null

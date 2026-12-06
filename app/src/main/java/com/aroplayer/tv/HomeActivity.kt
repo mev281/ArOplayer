@@ -122,7 +122,7 @@ class HomeActivity : AppCompatActivity() {
         homeLoading.visibility = View.VISIBLE
         homeLoadingText.text = I18n.t("loading")
         io.execute {
-            val loaded = Store.loadPlaylist(this)
+            val loaded = Store.loadPlaylistMigrated(this)
             if (loaded == null) {
                 main.post {
                     if (isFinishing) return@post
@@ -224,8 +224,10 @@ class HomeActivity : AppCompatActivity() {
     private fun rebuildTree() {
         if (!ready) return
         val items = ArrayList<TreeItem>()
-        items.add(TreeItem(I18n.t("favorites"), 0, "fav"))
-        items.add(TreeItem(I18n.t("all"), 0, "all"))
+        val liveAll = playlist.live
+        val favCount = liveAll.count { favorites.contains(it.key) }
+        items.add(TreeItem(I18n.t("favorites"), 0, "fav", count = favCount))
+        items.add(TreeItem(I18n.t("all"), 0, "all", count = liveAll.size))
 
         val countries = liveCountryList
         for ((code, count) in countries) {
@@ -283,7 +285,7 @@ class HomeActivity : AppCompatActivity() {
         if (!ready) return
         val list = when {
             key == "fav" -> playlist.live.filter { favorites.contains(it.key) }
-            key == "all" -> playlist.live
+            key == "all" -> if (playlist.live.isEmpty()) playlist.channels else playlist.live
             key.startsWith("c:") && key.count { it == ':' } == 1 -> {
                 val code = key.removePrefix("c:")
                 playlist.live.filter { countryOf(it) == code }
