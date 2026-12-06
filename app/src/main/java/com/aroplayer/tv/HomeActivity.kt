@@ -2,37 +2,72 @@ package com.aroplayer.tv
 
 import android.content.Intent
 import android.os.Bundle
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.View
 import android.view.WindowManager
+import android.widget.EditText
 import android.widget.TextView
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.aroplayer.tv.data.Channel
 import com.aroplayer.tv.data.Playlist
 import com.aroplayer.tv.data.Store
+import com.aroplayer.tv.data.Taxonomy
+import com.aroplayer.tv.i18n.I18n
+import com.aroplayer.tv.i18n.Lang
+import com.aroplayer.tv.net.XtreamClient
 import com.aroplayer.tv.player.PlayerHub
-import com.aroplayer.tv.ui.CategoryAdapter
 import com.aroplayer.tv.ui.ChannelAdapter
+import com.aroplayer.tv.ui.PosterAdapter
+import com.aroplayer.tv.ui.TreeAdapter
+import com.aroplayer.tv.ui.TreeItem
 import com.aroplayer.tv.update.UpdateChecker
 
 class HomeActivity : AppCompatActivity() {
 
     private lateinit var playlist: Playlist
-    private lateinit var categoryAdapter: CategoryAdapter
-    private lateinit var channelAdapter: ChannelAdapter
-    private lateinit var categoryList: RecyclerView
-    private lateinit var channelList: RecyclerView
-    private lateinit var preview: PlayerView
-    private lateinit var previewTitle: TextView
-    private lateinit var homeStatus: TextView
+    private lateinit var favorites: MutableSet<String>
 
-    private var currentGroup: String? = null
+    private lateinit var bgPlayer: PlayerView
+    private lateinit var treeList: RecyclerView
+    private lateinit var channelList: RecyclerView
+    private lateinit var posterGrid: RecyclerView
+    private lateinit var seriesGrid: RecyclerView
+
+    private lateinit var treeAdapter: TreeAdapter
+    private lateinit var channelAdapter: ChannelAdapter
+    private lateinit var movieAdapter: PosterAdapter
+    private lateinit var seriesAdapter: PosterAdapter
+
+    private lateinit var livePane: View
+    private lateinit var vodPane: View
+    private lateinit var seriesPane: View
+    private lateinit var settingsPane: View
+
+    private lateinit var tabLive: TextView
+    private lateinit var tabMovies: TextView
+    private lateinit var tabSeries: TextView
+    private lateinit var tabSettings: TextView
+
+    private var expandedCountry: String? = null
+    private var currentTreeKey = "all"
     private var currentIndex = -1
+    private var activeTab = 0
+
+    private var movieSortNewest = true
+    private var seriesSortNewest = true
+    private var movieQuery = ""
+    private var seriesQuery = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        I18n.load(this)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         val loaded = Store.loadPlaylist(this)
@@ -42,72 +77,429 @@ class HomeActivity : AppCompatActivity() {
             return
         }
         playlist = loaded
+        favorites = Store.favorites(this).toMutableSet()
         setContentView(R.layout.activity_home)
 
-        categoryList = findViewById(R.id.categoryList)
-        channelList = findViewById(R.id.channelList)
-        preview = findViewById(R.id.previewPlayer)
-        previewTitle = findViewById(R.id.previewTitle)
-        homeStatus = findViewById(R.id.homeStatus)
-
-        categoryList.layoutManager = LinearLayoutManager(this)
-        channelList.layoutManager = LinearLayoutManager(this)
-
-        categoryAdapter = CategoryAdapter { index, group ->
-            currentGroup = if (index == 0) null else group
-            categoryAdapter.select(index)
-            showChannels(currentGroup)
-            channelList.requestFocus()
-        }
-
-        channelAdapter = ChannelAdapter { index, channel ->
-            onChannelPicked(index, channel)
-        }
-
-        categoryList.adapter = categoryAdapter
-        channelList.adapter = channelAdapter
-
-        val groups = ArrayList<String>()
-        groups.add("Tümü")
-        groups.addAll(playlist.groups)
-        categoryAdapter.submit(groups)
-        categoryAdapter.select(0)
-        showChannels(null)
-
-        homeStatus.visibility = View.VISIBLE
-        homeStatus.text = "${playlist.channels.size} kanal"
-        categoryList.requestFocus()
+        bindViews()
+        setupTabs()
+        setupLive()
+        setupVod()
+        setupSettings()
+        applyAspect()
+        selectTab(0)
 
         UpdateChecker.check(this)
     }
 
-    private fun showChannels(group: String?) {
-        channelAdapter.submit(playlist.byGroup(group))
+    private fun bindViews() {
+        bgPlayer = findViewById(R.id.bgPlayer)
+        treeList = findViewById(R.id.treeList)
+        channelList = findViewById(R.id.channelList)
+        posterGrid = findViewById(R.id.posterGrid)
+        seriesGrid = findViewById(R.id.seriesGrid)
+        livePane = findViewById(R.id.livePane)
+        vodPane = findViewById(R.id.vodPane)
+        seriesPane = findViewById(R.id.seriesPane)
+        settingsPane = findViewById(R.id.settingsPane)
+        tabLive = findViewById(R.id.tabLive)
+        tabMovies = findViewById(R.id.tabMovies)
+        tabSeries = findViewById(R.id.tabSeries)
+        tabSettings = findViewById(R.id.tabSettings)
+    }
+
+    private fun setupTabs() {
+        tabLive.text = I18n.t("tab_live")
+        tabMovies.text = I18n.t("tab_movies")
+        tabSeries.text = I18n.t("tab_series")
+        tabSettings.text = I18n.t("tab_settings")
+        tabLive.setOnClickListener { selectTab(0) }
+        tabMovies.setOnClickListener { selectTab(1) }
+        tabSeries.setOnClickListener { selectTab(2) }
+        tabSettings.setOnClickListener { selectTab(3) }
+    }
+
+    private fun selectTab(index: Int) {
+        activeTab = index
+        livePane.visibility = if (index == 0) View.VISIBLE else View.GONE
+        vodPane.visibility = if (index == 1) View.VISIBLE else View.GONE
+        seriesPane.visibility = if (index == 2) View.VISIBLE else View.GONE
+        settingsPane.visibility = if (index == 3) View.VISIBLE else View.GONE
+        tabLive.isSelected = index == 0
+        tabMovies.isSelected = index == 1
+        tabSeries.isSelected = index == 2
+        tabSettings.isSelected = index == 3
+        when (index) {
+            0 -> treeList.requestFocus()
+            1 -> posterGrid.requestFocus()
+            2 -> seriesGrid.requestFocus()
+            else -> settingsPane.requestFocus()
+        }
+    }
+
+    // ---------------------------------------------------------------- canlı tv
+
+    private fun setupLive() {
+        treeList.layoutManager = LinearLayoutManager(this)
+        channelList.layoutManager = LinearLayoutManager(this)
+
+        treeAdapter = TreeAdapter { index, item -> onTreePicked(index, item) }
+        channelAdapter = ChannelAdapter { index, channel -> onChannelPicked(index, channel) }
+
+        treeList.adapter = treeAdapter
+        channelList.adapter = channelAdapter
+
+        rebuildTree()
+        applyTreeFilter("all")
+    }
+
+    private fun rebuildTree() {
+        val items = ArrayList<TreeItem>()
+        items.add(TreeItem(I18n.t("favorites"), 0, "fav"))
+        items.add(TreeItem(I18n.t("all"), 0, "all"))
+
+        val countries = Taxonomy.countriesIn(playlist.groups)
+        for (code in countries) {
+            val expanded = expandedCountry == code
+            items.add(
+                TreeItem(
+                    label = Taxonomy.countryName(code),
+                    level = 0,
+                    key = "c:$code",
+                    expandable = true,
+                    expanded = expanded
+                )
+            )
+            if (expanded) {
+                for (sub in Taxonomy.SUB_KEYS) {
+                    items.add(
+                        TreeItem(
+                            label = I18n.t(Taxonomy.subLabelKey(sub)),
+                            level = 1,
+                            key = "c:$code:$sub"
+                        )
+                    )
+                }
+            }
+        }
+        treeAdapter.submit(items)
+        treeAdapter.selectByKey(currentTreeKey)
+    }
+
+    private fun onTreePicked(index: Int, item: TreeItem) {
+        if (item.expandable) {
+            expandedCountry = if (expandedCountry == item.key.removePrefix("c:")) null
+            else item.key.removePrefix("c:")
+            rebuildTree()
+            treeAdapter.selectByKey(item.key)
+            currentTreeKey = item.key
+            applyTreeFilter(item.key)
+            return
+        }
+        currentTreeKey = item.key
+        treeAdapter.select(index)
+        applyTreeFilter(item.key)
+        channelList.requestFocus()
+    }
+
+    private fun applyTreeFilter(key: String) {
+        val list = when {
+            key == "fav" -> playlist.live.filter { favorites.contains(it.key) }
+            key == "all" -> playlist.live
+            key.startsWith("c:") && key.count { it == ':' } == 1 -> {
+                val code = key.removePrefix("c:")
+                playlist.live.filter { Taxonomy.countryCode(it.group) == code }
+            }
+            key.startsWith("c:") -> {
+                val parts = key.split(':')
+                val code = parts[1]
+                val sub = parts[2]
+                playlist.live.filter {
+                    Taxonomy.countryCode(it.group) == code &&
+                        (sub == "all" || Taxonomy.subKey(it.group) == sub)
+                }
+            }
+            else -> playlist.live
+        }
+        channelAdapter.submit(list, favorites)
         currentIndex = -1
+        findViewById<TextView>(R.id.channelHeader).text =
+            "${I18n.t("channels")} · ${list.size}"
     }
 
     private fun onChannelPicked(index: Int, channel: Channel) {
         if (currentIndex == index && PlayerHub.currentUrl() == channel.url) {
-            startActivity(Intent(this, PlayerActivity::class.java).putExtra("title", channel.name))
+            startActivity(
+                Intent(this, PlayerActivity::class.java)
+                    .putExtra("title", channel.name)
+                    .putExtra("url", channel.url)
+                    .putExtra("number", index + 1)
+                    .putExtra("kind", "live")
+            )
             return
         }
         currentIndex = index
         channelAdapter.select(index)
-        previewTitle.text = channel.name
         PlayerHub.play(this, channel.url)
     }
 
+    // ------------------------------------------------------------ film / dizi
+
+    private fun setupVod() {
+        posterGrid.layoutManager = GridLayoutManager(this, 5)
+        seriesGrid.layoutManager = GridLayoutManager(this, 5)
+
+        movieAdapter = PosterAdapter { _, channel -> playVod(channel) }
+        seriesAdapter = PosterAdapter { _, channel -> openSeries(channel) }
+        posterGrid.adapter = movieAdapter
+        seriesGrid.adapter = seriesAdapter
+
+        findViewById<TextView>(R.id.chipNewest).apply {
+            text = I18n.t("newest")
+            setOnClickListener { movieSortNewest = true; refreshMovies() }
+        }
+        findViewById<TextView>(R.id.chipClassics).apply {
+            text = I18n.t("classics")
+            setOnClickListener { movieSortNewest = false; refreshMovies() }
+        }
+        findViewById<TextView>(R.id.chipRange).apply {
+            text = I18n.t("year_range")
+            setOnClickListener { showYearRangeDialog() }
+        }
+        findViewById<TextView>(R.id.seriesChipNewest).apply {
+            text = I18n.t("newest")
+            setOnClickListener { seriesSortNewest = true; refreshSeries() }
+        }
+        findViewById<TextView>(R.id.seriesChipClassics).apply {
+            text = I18n.t("classics")
+            setOnClickListener { seriesSortNewest = false; refreshSeries() }
+        }
+
+        findViewById<EditText>(R.id.searchBox).apply {
+            hint = I18n.t("search_hint")
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
+                override fun afterTextChanged(s: Editable?) {
+                    movieQuery = s?.toString().orEmpty()
+                    refreshMovies()
+                }
+            })
+        }
+        findViewById<EditText>(R.id.seriesSearchBox).apply {
+            hint = I18n.t("search_hint")
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
+                override fun afterTextChanged(s: Editable?) {
+                    seriesQuery = s?.toString().orEmpty()
+                    refreshSeries()
+                }
+            })
+        }
+
+        refreshMovies()
+        refreshSeries()
+    }
+
+    private var yearFrom = 0
+    private var yearTo = 0
+
+    private fun showYearRangeDialog() {
+        val decades = arrayOf("2020+", "2010-2019", "2000-2009", "1990-1999", "Tümü")
+        AlertDialog.Builder(this)
+            .setTitle(I18n.t("year_range"))
+            .setItems(decades) { _, which ->
+                when (which) {
+                    0 -> { yearFrom = 2020; yearTo = 2100 }
+                    1 -> { yearFrom = 2010; yearTo = 2019 }
+                    2 -> { yearFrom = 2000; yearTo = 2009 }
+                    3 -> { yearFrom = 1990; yearTo = 1999 }
+                    else -> { yearFrom = 0; yearTo = 0 }
+                }
+                refreshMovies()
+            }
+            .show()
+    }
+
+    private fun refreshMovies() {
+        val filtered = playlist.movies.filter { channel ->
+            val yearOk = if (yearFrom == 0 && yearTo == 0) true else {
+                val y = channel.year ?: return@filter false
+                y in yearFrom..yearTo
+            }
+            val queryOk = movieQuery.isBlank() ||
+                channel.name.contains(movieQuery, ignoreCase = true)
+            yearOk && queryOk
+        }
+        val sorted = if (movieSortNewest) {
+            filtered.sortedWith(compareByDescending<Channel> { it.year ?: 0 }.thenBy { it.name })
+        } else {
+            filtered.sortedWith(compareBy<Channel> { it.year ?: Int.MAX_VALUE }.thenBy { it.name })
+        }
+        movieAdapter.submit(sorted)
+        findViewById<TextView>(R.id.vodEmpty).visibility =
+            if (sorted.isEmpty()) View.VISIBLE else View.GONE
+    }
+
+    private fun refreshSeries() {
+        val cards = playlist.series
+            .groupBy { it.seriesName ?: it.name }
+            .map { (name, eps) -> eps.first().copy(name = name) }
+            .filter { seriesQuery.isBlank() || it.name.contains(seriesQuery, ignoreCase = true) }
+        val sorted = if (seriesSortNewest) {
+            cards.sortedWith(compareByDescending<Channel> { it.year ?: 0 }.thenBy { it.name })
+        } else {
+            cards.sortedWith(compareBy<Channel> { it.year ?: Int.MAX_VALUE }.thenBy { it.name })
+        }
+        seriesAdapter.submit(sorted)
+        findViewById<TextView>(R.id.seriesEmpty).visibility =
+            if (sorted.isEmpty()) View.VISIBLE else View.GONE
+    }
+
+    private fun playVod(channel: Channel) {
+        PlayerHub.play(this, channel.url)
+        startActivity(
+            Intent(this, PlayerActivity::class.java)
+                .putExtra("title", channel.name)
+                .putExtra("url", channel.url)
+                .putExtra("kind", "vod")
+        )
+    }
+
+    private fun openSeries(card: Channel) {
+        val url = card.url
+        if (url.startsWith("xtream-series://")) {
+            val dialog = AlertDialog.Builder(this)
+                .setTitle(card.name)
+                .setMessage(I18n.t("loading"))
+                .setNegativeButton(I18n.t("cancel"), null)
+                .create()
+            dialog.show()
+            Thread {
+                val episodes = runCatching { XtreamClient.episodes(url) }.getOrDefault(emptyList())
+                runOnUiThread {
+                    if (isFinishing) return@runOnUiThread
+                    dialog.dismiss()
+                    if (episodes.isEmpty()) {
+                        toast(I18n.t("no_items"))
+                    } else {
+                        showEpisodePicker(card.name, episodes)
+                    }
+                }
+            }.start()
+            return
+        }
+        val episodes = playlist.series
+            .filter { (it.seriesName ?: it.name) == card.name }
+            .sortedWith(compareBy<Channel> { it.season ?: 0 }.thenBy { it.episode ?: 0 })
+        if (episodes.isEmpty()) {
+            toast(I18n.t("no_items"))
+        } else {
+            showEpisodePicker(card.name, episodes)
+        }
+    }
+
+    private fun showEpisodePicker(title: String, episodes: List<Channel>) {
+        val labels = episodes.map { it.name }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setItems(labels) { _, which ->
+                val ep = episodes[which]
+                PlayerHub.play(this, ep.url)
+                startActivity(
+                    Intent(this, PlayerActivity::class.java)
+                        .putExtra("title", ep.name)
+                        .putExtra("url", ep.url)
+                        .putExtra("kind", "vod")
+                )
+            }
+            .show()
+    }
+
+    // -------------------------------------------------------------- ayarlar
+
+    private fun setupSettings() {
+        findViewById<TextView>(R.id.settingsLangTitle).text = I18n.t("settings_language")
+        findViewById<TextView>(R.id.settingsAspectTitle).text = I18n.t("settings_aspect")
+        findViewById<TextView>(R.id.aspectFit).text = I18n.t("aspect_fit")
+        findViewById<TextView>(R.id.aspectFill).text = I18n.t("aspect_fill")
+        findViewById<TextView>(R.id.aspectZoom).text = I18n.t("aspect_zoom")
+        findViewById<TextView>(R.id.btnPlaylist).text = I18n.t("settings_playlist")
+        findViewById<TextView>(R.id.btnDevice).text = I18n.t("settings_device")
+        findViewById<TextView>(R.id.btnUpdate).text = I18n.t("settings_update")
+        findViewById<TextView>(R.id.settingsVersion).text =
+            "${I18n.t("settings_about")}: ${BuildConfig.VERSION_NAME}"
+
+        findViewById<TextView>(R.id.langTr).isSelected = I18n.lang == Lang.TR
+        findViewById<TextView>(R.id.langDe).isSelected = I18n.lang == Lang.DE
+        findViewById<TextView>(R.id.langEn).isSelected = I18n.lang == Lang.EN
+
+        findViewById<TextView>(R.id.langTr).setOnClickListener { switchLang(Lang.TR) }
+        findViewById<TextView>(R.id.langDe).setOnClickListener { switchLang(Lang.DE) }
+        findViewById<TextView>(R.id.langEn).setOnClickListener { switchLang(Lang.EN) }
+
+        findViewById<TextView>(R.id.aspectFit).setOnClickListener { setAspect(0) }
+        findViewById<TextView>(R.id.aspectFill).setOnClickListener { setAspect(1) }
+        findViewById<TextView>(R.id.aspectZoom).setOnClickListener { setAspect(2) }
+
+        findViewById<TextView>(R.id.btnPlaylist).setOnClickListener {
+            startActivity(Intent(this, SetupActivity::class.java))
+        }
+        findViewById<TextView>(R.id.btnDevice).setOnClickListener {
+            AlertDialog.Builder(this)
+                .setTitle(I18n.t("settings_device"))
+                .setMessage("MAC: ${Store.mac(this)}\nPIN: ${Store.pin(this)}")
+                .setPositiveButton(I18n.t("ok"), null)
+                .show()
+        }
+        findViewById<TextView>(R.id.btnUpdate).setOnClickListener {
+            UpdateChecker.check(this, manual = true)
+        }
+    }
+
+    private fun switchLang(lang: Lang) {
+        I18n.set(this, lang)
+        recreate()
+    }
+
+    private fun setAspect(mode: Int) {
+        Store.setAspect(this, mode)
+        applyAspect()
+    }
+
+    private fun applyAspect() {
+        bgPlayer.resizeMode = when (Store.aspect(this)) {
+            1 -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+            2 -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+        }
+    }
+
+    private fun toast(message: String) {
+        android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_SHORT).show()
+    }
+
+    // ------------------------------------------------------------- yaşam döngü
+
     override fun onStart() {
         super.onStart()
-        if (::preview.isInitialized) {
-            preview.player = PlayerHub.player(this)
+        if (::bgPlayer.isInitialized) {
+            bgPlayer.player = PlayerHub.player(this)
         }
     }
 
     override fun onStop() {
         super.onStop()
-        if (::preview.isInitialized) {
-            preview.player = null
+        if (::bgPlayer.isInitialized) {
+            bgPlayer.player = null
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::favorites.isInitialized) {
+            favorites = Store.favorites(this).toMutableSet()
+            if (activeTab == 0) applyTreeFilter(currentTreeKey)
         }
     }
 

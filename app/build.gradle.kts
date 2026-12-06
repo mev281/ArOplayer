@@ -15,8 +15,8 @@ android {
         applicationId = "com.aroplayer.tv"
         minSdk = 21
         targetSdk = 34
-        versionCode = 205
-        versionName = "2.0.5"
+        versionCode = 210
+        versionName = "2.1.0"
     }
 
     signingConfigs {
@@ -88,4 +88,5 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.3.1")
     implementation("androidx.media3:media3-datasource-okhttp:1.3.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("io.coil-kt:coil:2.6.0")
 }

@@ -13,7 +13,26 @@
     <string name="action_refresh">Panelden Yenile</string>
     <string name="action_save">Kaydet ve Başla</string>
     <string name="device_id">Cihaz Kimliği</string>
-    <string name="loading">Yükleniyor…</string>
+    <string name="loading">Yükleniyor...</string>
     <string name="channels">Kanallar</string>
     <string name="categories">Kategoriler</string>
+
+    <string name="tab_live">Canlı TV</string>
+    <string name="tab_movies">Filmler</string>
+    <string name="tab_series">Diziler</string>
+    <string name="tab_settings">Ayarlar</string>
+    <string name="countries">Ülkeler</string>
+    <string name="newest">En Yeniler</string>
+    <string name="classics">Klasikler</string>
+    <string name="year_range">Yıl Aralığı</string>
+    <string name="search_hint">Film veya dizi ara</string>
+    <string name="no_items">İçerik yok</string>
+    <string name="settings_language">Dil Seçimi</string>
+    <string name="settings_aspect">Görüntü Oranı</string>
+    <string name="aspect_fit">Sığdır</string>
+    <string name="aspect_fill">Tam Ekran</string>
+    <string name="aspect_zoom">Yakınlaştır</string>
+    <string name="settings_playlist">Yeni Playlist / Xtream / Panel</string>
+    <string name="settings_device">Cihaz MAC + PIN</string>
+    <string name="settings_update">Güncellemeleri Kontrol Et</string>
 </resources>

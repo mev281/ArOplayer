@@ -6,7 +6,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
 
-/** Cihaza özel sabit MAC + PIN ve çalma listesi saklama katmanı. */
+/** Cihaza özel sabit MAC + PIN, çalma listesi, favoriler ve görünüm ayarları. */
 object Store {
 
     private const val PREFS = "aroplayer"
@@ -14,6 +14,8 @@ object Store {
     private const val K_PIN = "device_pin"
     private const val K_PLAYLIST = "playlist_json"
     private const val K_SOURCE = "playlist_source"
+    private const val K_FAV = "favorites"
+    private const val K_ASPECT = "aspect_mode"
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -58,6 +60,12 @@ object Store {
                     .put("logo", c.logo ?: "")
                     .put("group", c.group)
                     .put("key", c.key)
+                    .put("kind", c.kind.name)
+                    .put("year", c.year ?: 0)
+                    .put("poster", c.poster ?: "")
+                    .put("seriesName", c.seriesName ?: "")
+                    .put("season", c.season ?: 0)
+                    .put("episode", c.episode ?: 0)
             )
         }
         prefs(context).edit()
@@ -75,13 +83,22 @@ object Store {
             val o = arr.optJSONObject(i) ?: continue
             val url = o.optString("url")
             if (url.isBlank()) continue
+            val kind = runCatching {
+                MediaKind.valueOf(o.optString("kind", MediaKind.LIVE.name))
+            }.getOrDefault(MediaKind.LIVE)
             channels.add(
                 Channel(
                     name = o.optString("name").ifBlank { "Kanal" },
                     url = url,
                     logo = o.optString("logo").ifBlank { null },
                     group = o.optString("group").ifBlank { "Genel" },
-                    key = o.optString("key").ifBlank { url }
+                    key = o.optString("key").ifBlank { url },
+                    kind = kind,
+                    year = o.optInt("year", 0).takeIf { it > 0 },
+                    poster = o.optString("poster").ifBlank { null },
+                    seriesName = o.optString("seriesName").ifBlank { null },
+                    season = o.optInt("season", 0).takeIf { it > 0 },
+                    episode = o.optInt("episode", 0).takeIf { it > 0 }
                 )
             )
         }
@@ -93,5 +110,30 @@ object Store {
 
     fun clearPlaylist(context: Context) {
         prefs(context).edit().remove(K_PLAYLIST).remove(K_SOURCE).apply()
+    }
+
+    fun favorites(context: Context): Set<String> {
+        val raw = prefs(context).getString(K_FAV, null) ?: return emptySet()
+        return raw.split('\n').filter { it.isNotBlank() }.toSet()
+    }
+
+    fun toggleFavorite(context: Context, key: String): Boolean {
+        val current = favorites(context).toMutableSet()
+        val added = if (current.contains(key)) {
+            current.remove(key)
+            false
+        } else {
+            current.add(key)
+            true
+        }
+        prefs(context).edit().putString(K_FAV, current.joinToString("\n")).apply()
+        return added
+    }
+
+    /** 0 = sığdır, 1 = tam ekran, 2 = yakınlaştır. */
+    fun aspect(context: Context): Int = prefs(context).getInt(K_ASPECT, 0)
+
+    fun setAspect(context: Context, value: Int) {
+        prefs(context).edit().putInt(K_ASPECT, value).apply()
     }
 }

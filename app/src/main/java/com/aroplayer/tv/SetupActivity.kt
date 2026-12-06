@@ -117,9 +117,16 @@ class SetupActivity : AppCompatActivity() {
         status.text = getString(R.string.loading)
         runAsync(
             work = {
-                val channels = XtreamClient.live(server, user, pass)
-                if (channels.isEmpty()) throw IllegalStateException("Xtream listesi boş")
-                Playlist(channels, server)
+                val live = XtreamClient.live(server, user, pass)
+                val movies = runCatching {
+                    XtreamClient.movies(server, user, pass)
+                }.getOrDefault(emptyList())
+                val series = runCatching {
+                    XtreamClient.seriesList(server, user, pass)
+                }.getOrDefault(emptyList())
+                val all = live + movies + series
+                if (all.isEmpty()) throw IllegalStateException("Xtream listesi boş")
+                Playlist(all, server)
             },
             onOk = { playlist ->
                 loaded = playlist

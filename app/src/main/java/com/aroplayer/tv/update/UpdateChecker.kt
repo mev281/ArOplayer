@@ -14,6 +14,7 @@ import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.core.content.FileProvider
 import com.aroplayer.tv.BuildConfig
+import com.aroplayer.tv.i18n.I18n
 import com.aroplayer.tv.net.Http
 import java.io.File
 import java.util.concurrent.Executors
@@ -42,16 +43,38 @@ object UpdateChecker {
     private data class ReleaseInfo(val version: String, val apkUrl: String)
 
     /** Ana ekran açıldığında arka planda çağrılır; hata olursa sessizce döner. */
-    fun check(activity: Activity) {
+    fun check(activity: Activity, manual: Boolean = false) {
         if (running) return
         running = true
         io.execute {
             val info = runCatching { fetchLatest() }.getOrNull()
             running = false
-            if (info == null) return@execute
-            if (!isNewer(info.version, BuildConfig.VERSION_NAME)) return@execute
+            if (info == null) {
+                if (manual) {
+                    main.post {
+                        if (!activity.isFinishing) {
+                            toast(activity, I18n.t("error"))
+                        }
+                    }
+                }
+                return@execute
+            }
+            if (!isNewer(info.version, BuildConfig.VERSION_NAME)) {
+                if (manual) {
+                    main.post {
+                        if (!activity.isFinishing) {
+                            toast(activity, I18n.t("up_to_date"))
+                        }
+                    }
+                }
+                return@execute
+            }
             main.post { if (!activity.isFinishing) prompt(activity, info) }
         }
+    }
+
+    private fun toast(activity: Activity, message: String) {
+        android.widget.Toast.makeText(activity, message, android.widget.Toast.LENGTH_SHORT).show()
     }
 
     private fun fetchLatest(): ReleaseInfo? {
@@ -102,13 +125,13 @@ object UpdateChecker {
 
     private fun prompt(activity: Activity, info: ReleaseInfo) {
         AlertDialog.Builder(activity)
-            .setTitle("Yeni Güncelleme Mevcut")
+            .setTitle(I18n.t("update_title"))
             .setMessage(
-                "Sürüm ${info.version} yayınlandı.\n" +
-                    "Kurulu sürüm: ${BuildConfig.VERSION_NAME}"
+                "${info.version}\n" +
+                    "${I18n.t("settings_about")}: ${BuildConfig.VERSION_NAME}"
             )
-            .setPositiveButton("Şimdi Güncelle") { _, _ -> startDownload(activity, info) }
-            .setNegativeButton("Daha Sonra", null)
+            .setPositiveButton(I18n.t("update_now")) { _, _ -> startDownload(activity, info) }
+            .setNegativeButton(I18n.t("later"), null)
             .show()
     }
 
@@ -121,7 +144,7 @@ object UpdateChecker {
             progress = 0
         }
         val label = TextView(activity).apply {
-            text = "İndiriliyor… %0"
+            text = "${I18n.t("downloading")}… %0"
         }
         val box = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -143,10 +166,10 @@ object UpdateChecker {
         }
 
         val dialog = AlertDialog.Builder(activity)
-            .setTitle("Güncelleme indiriliyor")
+            .setTitle(I18n.t("downloading"))
             .setView(box)
             .setCancelable(false)
-            .setNegativeButton("İptal", null)
+            .setNegativeButton(I18n.t("cancel"), null)
             .create()
         dialog.show()
 
@@ -157,7 +180,7 @@ object UpdateChecker {
                 download(info.apkUrl, target) { percent ->
                     main.post {
                         bar.progress = percent
-                        label.text = "İndiriliyor… %$percent"
+                        label.text = "${I18n.t("downloading")}… %$percent"
                     }
                 }
                 target
@@ -168,9 +191,9 @@ object UpdateChecker {
                 result.onSuccess { install(activity, it) }
                     .onFailure {
                         AlertDialog.Builder(activity)
-                            .setTitle("İndirme başarısız")
+                            .setTitle(I18n.t("error"))
                             .setMessage(Http.describe(it))
-                            .setPositiveButton("Tamam", null)
+                            .setPositiveButton(I18n.t("ok"), null)
                             .show()
                     }
             }
@@ -219,12 +242,9 @@ object UpdateChecker {
             !activity.packageManager.canRequestPackageInstalls()
         ) {
             AlertDialog.Builder(activity)
-                .setTitle("Kurulum izni gerekli")
-                .setMessage(
-                    "Güncellemeyi kurmak için bu uygulamaya \"Bilinmeyen kaynaklar\" " +
-                        "iznini vermeniz gerekiyor."
-                )
-                .setPositiveButton("Ayarları Aç") { _, _ ->
+                .setTitle(I18n.t("install_permission_title"))
+                .setMessage(I18n.t("install_permission_body"))
+                .setPositiveButton(I18n.t("open_settings")) { _, _ ->
                     runCatching {
                         activity.startActivity(
                             Intent(
@@ -234,7 +254,7 @@ object UpdateChecker {
                         )
                     }
                 }
-                .setNegativeButton("Vazgeç", null)
+                .setNegativeButton(I18n.t("cancel"), null)
                 .show()
             return
         }
