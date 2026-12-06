@@ -17,10 +17,9 @@ import javax.net.ssl.X509TrustManager
  * TLS el sıkışması "Failed to connect" ile düşüyordu.
  *
  * Bu yardımcı, tüm X509 sertifikalarını ve tüm host adlarını kabul eden bir
- * SSLContext kurup süreç genelindeki varsayılanlara yazar. Böylece
- * HttpsURLConnection kullanan her yol (M3U/kısa link indirme, Xtream API,
- * Firebase panel ve Media3 DefaultHttpDataSource) aynı gevşetilmiş
- * doğrulamayı kullanır.
+ * SSLContext kurar. Kurulan fabrika/doğrulayıcı hem süreç genelindeki
+ * varsayılanlara yazılır (HttpsURLConnection kullanan her yol için) hem de
+ * OkHttp istemcisine doğrudan verilir.
  *
  * Ek olarak TLSv1.2 / TLSv1.3 protokolleri soket üzerinde açıkça etkinleştirilir;
  * API 21-24 tabanlı eski cihazlarda bu protokoller varsayılan olarak kapalı olabilir.
@@ -30,29 +29,61 @@ object TrustAllSslHelper {
     @Volatile
     private var installed = false
 
+    @Volatile
+    private var factory: SSLSocketFactory? = null
+
+    @Volatile
+    private var verifier: HostnameVerifier? = null
+
+    private val trustAll = object : X509TrustManager {
+        override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+        override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) = Unit
+        override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) = Unit
+    }
+
     fun install() {
+        applyIpv4Preference()
         if (installed) return
         synchronized(this) {
             if (installed) return
             runCatching {
-                val trustAll = object : X509TrustManager {
-                    override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
-                    override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) = Unit
-                    override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) = Unit
-                }
-
                 val context = SSLContext.getInstance("TLS")
                 context.init(null, arrayOf<TrustManager>(trustAll), SecureRandom())
 
-                HttpsURLConnection.setDefaultSSLSocketFactory(
-                    TlsEnablingSocketFactory(context.socketFactory)
-                )
-                HttpsURLConnection.setDefaultHostnameVerifier(
-                    HostnameVerifier { _, _ -> true }
-                )
+                val socketFactory = TlsEnablingSocketFactory(context.socketFactory)
+                val hostnameVerifier = HostnameVerifier { _, _ -> true }
+
+                factory = socketFactory
+                verifier = hostnameVerifier
+
+                HttpsURLConnection.setDefaultSSLSocketFactory(socketFactory)
+                HttpsURLConnection.setDefaultHostnameVerifier(hostnameVerifier)
             }
             installed = true
         }
+    }
+
+    /** IPv6 yolunun kapalı olduğu ağlarda bağlantı denemelerini IPv4'e sabitler. */
+    fun applyIpv4Preference() {
+        runCatching {
+            System.setProperty("java.net.preferIPv4Stack", "true")
+            System.setProperty("java.net.preferIPv6Addresses", "false")
+        }
+    }
+
+    /** OkHttp `sslSocketFactory(...)` için. */
+    fun socketFactory(): SSLSocketFactory {
+        install()
+        return factory ?: SSLSocketFactory.getDefault() as SSLSocketFactory
+    }
+
+    /** OkHttp `sslSocketFactory(...)` için X509 güven yöneticisi. */
+    fun trustManager(): X509TrustManager = trustAll
+
+    /** OkHttp `hostnameVerifier(...)` için. */
+    fun hostnameVerifier(): HostnameVerifier {
+        install()
+        return verifier ?: HostnameVerifier { _, _ -> true }
     }
 
     /** Alt soket fabrikasını sarıp TLSv1.2/1.3 protokollerini etkinleştirir. */

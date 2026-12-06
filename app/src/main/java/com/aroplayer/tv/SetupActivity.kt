@@ -157,7 +157,7 @@ class SetupActivity : AppCompatActivity() {
                 val result = work()
                 runOnUiThread { if (!isFinishing) onOk(result) }
             } catch (e: Exception) {
-                val message = e.message ?: e.javaClass.simpleName
+                val message = "${e.javaClass.simpleName}: ${e.message ?: "bilinmeyen hata"}"
                 runOnUiThread { if (!isFinishing) onError(message) }
             }
         }.start()
