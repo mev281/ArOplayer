@@ -6,6 +6,7 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.aroplayer.tv.net.Http
+import com.aroplayer.tv.net.TrustAllSslHelper
 
 /**
  * Uygulama genelinde tek ExoPlayer örneği.
@@ -18,6 +19,7 @@ object PlayerHub {
 
     fun player(context: Context): ExoPlayer {
         exo?.let { return it }
+        TrustAllSslHelper.install()
         val app = context.applicationContext
         val dataSource = DefaultHttpDataSource.Factory()
             .setUserAgent(Http.UA)

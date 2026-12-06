@@ -23,6 +23,7 @@ object Http {
         headers: Map<String, String> = emptyMap(),
         timeoutMs: Int = 20000
     ): ByteArray {
+        TrustAllSslHelper.install()
         var current = url
         var hops = 0
         while (true) {
