@@ -53,6 +53,7 @@ object Http {
         TrustAllSslHelper.install()
         var current = url.trim()
         var hops = 0
+        var downgraded = false
         while (true) {
             val builder = Request.Builder()
                 .url(current)
@@ -69,6 +70,12 @@ object Http {
             val response = try {
                 call.execute()
             } catch (e: Exception) {
+                val fallback = if (downgraded) null else httpFallback(current)
+                if (fallback != null) {
+                    downgraded = true
+                    current = fallback
+                    continue
+                }
                 throw IOException(describe(e))
             }
 
@@ -100,5 +107,18 @@ object Http {
     fun describe(e: Throwable): String {
         val message = e.message?.takeIf { it.isNotBlank() } ?: "bilinmeyen hata"
         return "${e.javaClass.simpleName}: $message"
+    }
+
+    /**
+     * `https://` adresin `http://` karşılığını verir.
+     * HTTPS portu kapalı sunucularda bağlantı düşünce aynı adres HTTP ile denenir.
+     * Adres zaten HTTP ise null döner (sonsuz döngü olmaz).
+     */
+    fun httpFallback(url: String): String? {
+        val trimmed = url.trim()
+        if (!trimmed.startsWith("https://", ignoreCase = true)) return null
+        val rest = trimmed.substring("https://".length)
+        if (rest.isBlank()) return null
+        return "http://$rest"
     }
 }

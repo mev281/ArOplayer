@@ -2,6 +2,8 @@ package com.aroplayer.tv.player
 
 import android.content.Context
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -17,6 +19,7 @@ object PlayerHub {
 
     private var exo: ExoPlayer? = null
     private var currentUrl: String? = null
+    private var downgraded = false
 
     fun player(context: Context): ExoPlayer {
         exo?.let { return it }
@@ -30,9 +33,26 @@ object PlayerHub {
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))
             .setHandleAudioBecomingNoisy(true)
             .build()
+        created.addListener(object : Player.Listener {
+            override fun onPlayerError(error: PlaybackException) {
+                retryOverHttp(created)
+            }
+        })
         created.playWhenReady = true
         exo = created
         return created
+    }
+
+    /** HTTPS akışı açılamazsa aynı adresi HTTP ile bir kez dener. */
+    private fun retryOverHttp(player: ExoPlayer) {
+        if (downgraded) return
+        val url = currentUrl ?: return
+        val fallback = Http.httpFallback(url) ?: return
+        downgraded = true
+        currentUrl = fallback
+        player.setMediaItem(MediaItem.fromUri(fallback))
+        player.prepare()
+        player.playWhenReady = true
     }
 
     fun play(context: Context, url: String) {
@@ -42,6 +62,7 @@ object PlayerHub {
             return
         }
         currentUrl = url
+        downgraded = false
         p.setMediaItem(MediaItem.fromUri(url))
         p.prepare()
         p.playWhenReady = true
@@ -53,5 +74,6 @@ object PlayerHub {
         exo?.release()
         exo = null
         currentUrl = null
+        downgraded = false
     }
 }
