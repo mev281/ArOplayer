@@ -2,6 +2,7 @@ package com.aroplayer.tv.net
 
 import com.aroplayer.tv.data.Channel
 import com.aroplayer.tv.data.MediaKind
+import com.aroplayer.tv.data.Taxonomy
 
 /** M3U / M3U8 çalma listesi ayrıştırıcısı ve içerik sınıflandırıcısı. */
 object M3uParser {
@@ -12,8 +13,26 @@ object M3uParser {
     private val SEASON_WORD = Regex("""(?i)\b(?:sezon|staffel|season)\s*(\d{1,2})\b""")
     private val EPISODE_WORD = Regex("""(?i)\b(?:bölüm|bolum|folge|episode|ep)\s*(\d{1,3})\b""")
 
-    private val SERIES_GROUPS = listOf("DIZI", "SERIES", "SERIE", "SERIAL", "SERIEN")
-    private val MOVIE_GROUPS = listOf("FILM", "MOVIE", "KINO", "VOD", "SINEMA", "CINEMA")
+    private val SERIES_GROUPS = listOf("DIZI", "DİZİ", "SERIES", "SERIE", "SERIAL", "SERIEN")
+    private val MOVIE_GROUPS = listOf("FILM", "FİLM", "MOVIE", "KINO", "VOD", "SINEMA", "SİNEMA", "CINEMA")
+
+    /** Film/dizi olduğunu gösteren dosya uzantıları. */
+    private val VOD_EXTS = listOf(
+        ".mp4", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".m4v", ".mpg", ".mpeg", ".webm"
+    )
+
+    /** Ad veya grupta geçtiğinde içeriği filme çeviren kelimeler. */
+    private val MOVIE_WORDS = listOf(
+        "VOD", "FILM", "FİLM", "MOVIE", "SINEMA", "SİNEMA", "CINEMA", "KINO",
+        "BLU TV", "BLUTV", "EXXEN", "NETFLIX", "AMAZON PRIME", "DISNEY", "HBO",
+        "APPLE TV", "PLEX", "PRIME VIDEO"
+    )
+
+    /** Ad veya grupta geçtiğinde içeriği diziye çeviren kelimeler. */
+    private val SERIES_WORDS = listOf(
+        "DIZI", "DİZİ", "SERIES", "SERIE", "SERIAL", "SERIEN",
+        "SEZON", "STAFFEL", "SEASON", "BÖLÜM", "BOLUM", "FOLGE", "EPISODE"
+    )
 
     fun parse(text: String): List<Channel> {
         val channels = ArrayList<Channel>()
@@ -78,25 +97,33 @@ object M3uParser {
             poster = logo,
             seriesName = seriesName,
             season = seasonEpisode?.first,
-            episode = seasonEpisode?.second
+            episode = seasonEpisode?.second,
+            country = Taxonomy.countryCodeOf(group, name)
         )
     }
 
-    /** URL ve grup adına bakarak içerik türünü belirler. */
+    /** URL, grup adı ve kanal adına bakarak içerik türünü belirler. */
     fun kindOf(name: String, url: String, group: String): MediaKind {
         val lowerUrl = url.lowercase()
         val upperGroup = group.uppercase()
+        val upperName = name.uppercase()
+
         if (lowerUrl.contains("/series/") || lowerUrl.contains("/serie/")) {
             return MediaKind.SERIES
         }
         if (lowerUrl.contains("/movie/") || lowerUrl.contains("/movies/")) {
             return MediaKind.VOD
         }
-        if (SERIES_PATTERN.containsMatchIn(name) || SEASON_WORD.containsMatchIn(name)) {
+        if (SERIES_PATTERN.containsMatchIn(name) || SEASON_WORD.containsMatchIn(name) ||
+            EPISODE_WORD.containsMatchIn(name)
+        ) {
             return MediaKind.SERIES
         }
         if (SERIES_GROUPS.any { upperGroup.contains(it) }) return MediaKind.SERIES
         if (MOVIE_GROUPS.any { upperGroup.contains(it) }) return MediaKind.VOD
+        if (SERIES_WORDS.any { upperName.contains(it) }) return MediaKind.SERIES
+        if (MOVIE_WORDS.any { upperName.contains(it) }) return MediaKind.VOD
+        if (VOD_EXTS.any { lowerUrl.substringBefore('?').endsWith(it) }) return MediaKind.VOD
         return MediaKind.LIVE
     }
 

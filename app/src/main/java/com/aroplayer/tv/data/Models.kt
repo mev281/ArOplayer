@@ -14,7 +14,8 @@ data class Channel(
     val poster: String? = null,
     val seriesName: String? = null,
     val season: Int? = null,
-    val episode: Int? = null
+    val episode: Int? = null,
+    val country: String? = null
 )
 
 data class Playlist(

@@ -4,12 +4,16 @@ import android.content.Intent
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
+import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.recyclerview.widget.GridLayoutManager
@@ -64,6 +68,10 @@ class HomeActivity : AppCompatActivity() {
     private var seriesSortNewest = true
     private var movieQuery = ""
     private var seriesQuery = ""
+    private var vodCountry: String? = null
+    private var seriesCountry: String? = null
+    private lateinit var vodCountryBar: LinearLayout
+    private lateinit var seriesCountryBar: LinearLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -105,6 +113,8 @@ class HomeActivity : AppCompatActivity() {
         tabMovies = findViewById(R.id.tabMovies)
         tabSeries = findViewById(R.id.tabSeries)
         tabSettings = findViewById(R.id.tabSettings)
+        vodCountryBar = findViewById(R.id.vodCountryBar)
+        seriesCountryBar = findViewById(R.id.seriesCountryBar)
     }
 
     private fun setupTabs() {
@@ -157,16 +167,17 @@ class HomeActivity : AppCompatActivity() {
         items.add(TreeItem(I18n.t("favorites"), 0, "fav"))
         items.add(TreeItem(I18n.t("all"), 0, "all"))
 
-        val countries = Taxonomy.countriesIn(playlist.groups)
-        for (code in countries) {
+        val countries = Taxonomy.countriesIn(playlist.live)
+        for ((code, count) in countries) {
             val expanded = expandedCountry == code
             items.add(
                 TreeItem(
-                    label = Taxonomy.countryName(code),
+                    label = "${Taxonomy.flag(code)} ${Taxonomy.countryName(code)}",
                     level = 0,
                     key = "c:$code",
                     expandable = true,
-                    expanded = expanded
+                    expanded = expanded,
+                    count = count
                 )
             )
             if (expanded) {
@@ -193,13 +204,20 @@ class HomeActivity : AppCompatActivity() {
             treeAdapter.selectByKey(item.key)
             currentTreeKey = item.key
             applyTreeFilter(item.key)
+            syncVodCountry(item.key.removePrefix("c:"))
             return
         }
         currentTreeKey = item.key
         treeAdapter.select(index)
         applyTreeFilter(item.key)
+        if (item.key.startsWith("c:")) {
+            syncVodCountry(item.key.split(':')[1])
+        }
         channelList.requestFocus()
     }
+
+    private fun countryOf(channel: Channel): String? =
+        channel.country ?: Taxonomy.countryCodeOf(channel.group, channel.name)
 
     private fun applyTreeFilter(key: String) {
         val list = when {
@@ -207,14 +225,14 @@ class HomeActivity : AppCompatActivity() {
             key == "all" -> playlist.live
             key.startsWith("c:") && key.count { it == ':' } == 1 -> {
                 val code = key.removePrefix("c:")
-                playlist.live.filter { Taxonomy.countryCode(it.group) == code }
+                playlist.live.filter { countryOf(it) == code }
             }
             key.startsWith("c:") -> {
                 val parts = key.split(':')
                 val code = parts[1]
                 val sub = parts[2]
                 playlist.live.filter {
-                    Taxonomy.countryCode(it.group) == code &&
+                    countryOf(it) == code &&
                         (sub == "all" || Taxonomy.subKey(it.group) == sub)
                 }
             }
@@ -299,6 +317,72 @@ class HomeActivity : AppCompatActivity() {
 
         refreshMovies()
         refreshSeries()
+        rebuildCountryBars()
+    }
+
+    /** Filmler ve Diziler için ülke seçim çubuklarını doldurur. */
+    private fun rebuildCountryBars() {
+        buildCountryChips(vodCountryBar, Taxonomy.countriesIn(playlist.movies), vodCountry) { code ->
+            vodCountry = code
+            rebuildCountryBars()
+            refreshMovies()
+        }
+        buildCountryChips(
+            seriesCountryBar,
+            Taxonomy.countriesIn(playlist.series),
+            seriesCountry
+        ) { code ->
+            seriesCountry = code
+            rebuildCountryBars()
+            refreshSeries()
+        }
+    }
+
+    private fun buildCountryChips(
+        container: LinearLayout,
+        countries: List<Pair<String, Int>>,
+        selected: String?,
+        onPick: (String?) -> Unit
+    ) {
+        container.removeAllViews()
+        val density = resources.displayMetrics.density
+        val margin = (8 * density).toInt()
+        val padH = (16 * density).toInt()
+        val padV = (10 * density).toInt()
+
+        fun addChip(label: String, code: String?) {
+            val chip = TextView(this)
+            chip.text = label
+            chip.setTextColor(ContextCompat.getColor(this, R.color.text))
+            chip.textSize = 14f
+            chip.gravity = Gravity.CENTER
+            chip.setPadding(padH, padV, padH, padV)
+            chip.background = ContextCompat.getDrawable(this, R.drawable.chip_bg)
+            chip.isSelected = selected == code
+            chip.isFocusable = true
+            chip.isClickable = true
+            chip.layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = margin }
+            chip.setOnClickListener { onPick(code) }
+            container.addView(chip)
+        }
+
+        addChip(I18n.t("all"), null)
+        for ((code, _) in countries) {
+            addChip("${Taxonomy.flag(code)} ${Taxonomy.countryName(code)}", code)
+        }
+    }
+
+    /** Canlı TV'de seçilen ülkeyi film/dizi sekmelerine taşır. */
+    private fun syncVodCountry(code: String?) {
+        vodCountry = if (code != null && playlist.movies.any { countryOf(it) == code }) code else null
+        seriesCountry =
+            if (code != null && playlist.series.any { countryOf(it) == code }) code else null
+        rebuildCountryBars()
+        refreshMovies()
+        refreshSeries()
     }
 
     private var yearFrom = 0
@@ -323,13 +407,14 @@ class HomeActivity : AppCompatActivity() {
 
     private fun refreshMovies() {
         val filtered = playlist.movies.filter { channel ->
+            val countryOk = vodCountry == null || countryOf(channel) == vodCountry
             val yearOk = if (yearFrom == 0 && yearTo == 0) true else {
                 val y = channel.year ?: return@filter false
                 y in yearFrom..yearTo
             }
             val queryOk = movieQuery.isBlank() ||
                 channel.name.contains(movieQuery, ignoreCase = true)
-            yearOk && queryOk
+            countryOk && yearOk && queryOk
         }
         val sorted = if (movieSortNewest) {
             filtered.sortedWith(compareByDescending<Channel> { it.year ?: 0 }.thenBy { it.name })
@@ -343,6 +428,7 @@ class HomeActivity : AppCompatActivity() {
 
     private fun refreshSeries() {
         val cards = playlist.series
+            .filter { seriesCountry == null || countryOf(it) == seriesCountry }
             .groupBy { it.seriesName ?: it.name }
             .map { (name, eps) -> eps.first().copy(name = name) }
             .filter { seriesQuery.isBlank() || it.name.contains(seriesQuery, ignoreCase = true) }

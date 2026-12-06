@@ -16,7 +16,8 @@ data class TreeItem(
     val level: Int,
     val key: String,
     val expandable: Boolean = false,
-    val expanded: Boolean = false
+    val expanded: Boolean = false,
+    val count: Int = 0
 )
 
 class TreeAdapter(
@@ -70,7 +71,11 @@ class TreeAdapter(
             item.expanded -> "▾  "
             else -> "▸  "
         }
-        holder.text.text = "$arrow${item.label}"
+        holder.text.text = if (item.count > 0) {
+            "$arrow${item.label}  (${item.count})"
+        } else {
+            "$arrow${item.label}"
+        }
         holder.text.textSize = if (item.level == 0) 15f else 14f
         holder.itemView.isSelected = position == selected
         holder.itemView.setOnClickListener { onPick(position, item) }

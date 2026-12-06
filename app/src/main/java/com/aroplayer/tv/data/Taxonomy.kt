@@ -80,29 +80,77 @@ object Taxonomy {
     )
 
     /** Grup adından ülke kodunu çıkarır; bulunamazsa null. */
-    fun countryCode(group: String): String? {
-        val head = group.trim().substringBefore(':').substringBefore('|')
-            .substringBefore('-').substringBefore('_').trim().uppercase()
-        if (head.length in 2..3 && COUNTRIES.containsKey(head)) return head
-        val upper = group.uppercase()
-        for (code in COUNTRIES.keys) {
-            if (                upper.startsWith("$code:") || upper.startsWith("$code|") ||
-                upper.startsWith("$code -") || upper.startsWith("${code}_")
-            ) {
-                return code
+    fun countryCode(group: String): String? = prefixCode(group)
+
+    /**
+     * Ülke kodunu önce grup adından, bulunamazsa kanal adının başındaki
+     * koddan (`TR: TRT 1 HD`) veya içindeki ülke adından çıkarır.
+     */
+    fun countryCodeOf(group: String?, name: String?): String? {
+        prefixCode(group.orEmpty())?.let { return it }
+        prefixCode(name.orEmpty())?.let { return it }
+        val upper = name.orEmpty().uppercase()
+        if (upper.isNotBlank()) {
+            for ((code, label) in COUNTRIES) {
+                if (upper.contains(label.uppercase())) return code
             }
         }
         return null
     }
 
-    /** Ülke kodunun görünen adı. */
-    fun countryName(code: String): String = COUNTRIES[code] ?: code
+    private fun prefixCode(source: String): String? {
+        val trimmed = source.trim()
+        if (trimmed.isEmpty()) return null
+        val head = trimmed.substringBefore(':').substringBefore('|')
+            .substringBefore('-').substringBefore('_').trim().uppercase()
+        if (head.length in 2..3 && COUNTRIES.containsKey(head)) return head
+        val upper = trimmed.uppercase()
+        for (code in COUNTRIES.keys) {
+            if (upper.startsWith("$code:") || upper.startsWith("$code|") ||
+                upper.startsWith("$code -") || upper.startsWith("${code}_")
+            ) {
+                return code
+            }
+        }
+        for ((code, label) in COUNTRIES) {
+            if (upper == label.uppercase()) return code
+        }
+        return null
+    }
 
-    /** Listede geçen ülke kodları, görünen ada göre sıralı. */
-    fun countriesIn(groups: List<String>): List<String> =
-        groups.mapNotNull { countryCode(it) }
-            .distinct()
-            .sortedBy { countryName(it) }
+    /** GB ve UK aynı ülkeyi gösterir; tek kodda birleştirilir. */
+    fun normalize(code: String): String =
+        if (code.equals("GB", ignoreCase = true)) "UK" else code.uppercase()
+
+    /** Ülke kodunun görünen adı. */
+    fun countryName(code: String): String = COUNTRIES[normalize(code)] ?: code
+
+    /** Ülke kodunun bayrak emojisi. */
+    fun flag(code: String): String {
+        val iso = if (code.equals("UK", ignoreCase = true)) "GB" else code.uppercase()
+        if (iso.length != 2 || iso.any { it !in 'A'..'Z' }) return "🏳"
+        val base = 0x1F1E6 - 'A'.code
+        return String(Character.toChars(base + iso[0].code)) +
+            String(Character.toChars(base + iso[1].code))
+    }
+
+    /** Kanalların ülke kodları, kanal sayısına göre çoktan aza sıralı. */
+    fun countriesIn(channels: List<Channel>): List<Pair<String, Int>> {
+        val counts = LinkedHashMap<String, Int>()
+        for (channel in channels) {
+            val code = channel.country
+                ?: countryCodeOf(channel.group, channel.name)
+                ?: continue
+            val key = normalize(code)
+            counts[key] = (counts[key] ?: 0) + 1
+        }
+        return counts.entries
+            .sortedWith(
+                compareByDescending<Map.Entry<String, Int>> { it.value }
+                    .thenBy { countryName(it.key) }
+            )
+            .map { it.key to it.value }
+    }
 
     /** Grup adından alt kategori anahtarını çıkarır. */
     fun subKey(group: String): String {
