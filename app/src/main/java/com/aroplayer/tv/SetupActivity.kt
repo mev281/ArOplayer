@@ -6,6 +6,7 @@ import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import com.aroplayer.tv.data.Playlist
 import com.aroplayer.tv.data.Store
@@ -13,6 +14,7 @@ import com.aroplayer.tv.net.Http
 import com.aroplayer.tv.net.M3uParser
 import com.aroplayer.tv.net.PanelClient
 import com.aroplayer.tv.net.XtreamClient
+import java.util.concurrent.Executors
 
 class SetupActivity : AppCompatActivity() {
 
@@ -25,6 +27,8 @@ class SetupActivity : AppCompatActivity() {
     private lateinit var tabPanel: TextView
 
     private var loaded: Playlist? = null
+    private var saving = false
+    private val io = Executors.newSingleThreadExecutor()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -80,9 +84,7 @@ class SetupActivity : AppCompatActivity() {
                 status.text = "Önce bir liste yükleyin"
                 return@setOnClickListener
             }
-            Store.savePlaylist(this, playlist)
-            startActivity(Intent(this, HomeActivity::class.java))
-            finish()
+            saveAndStart(playlist)
         }
 
         tabM3u.requestFocus()
@@ -152,6 +154,48 @@ class SetupActivity : AppCompatActivity() {
             },
             onError = { message -> status.text = "Hata: $message" }
         )
+    }
+
+    /**
+     * Kaydetme işlemi arka plan iş parçacığında yapılır; 93.000+ kanalda
+     * UI thread kilitlenmez ve olası hata çökme yerine dialog olarak gösterilir.
+     */
+    private fun saveAndStart(playlist: Playlist) {
+        if (saving) return
+        saving = true
+        val button = findViewById<Button>(R.id.btnStart)
+        button.isEnabled = false
+        status.text = getString(R.string.loading)
+        io.execute {
+            try {
+                Store.savePlaylist(this, playlist)
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    saving = false
+                    button.isEnabled = true
+                    startActivity(Intent(this, HomeActivity::class.java))
+                    finish()
+                }
+            } catch (t: Throwable) {
+                val detail = "${t.javaClass.simpleName}: ${t.message.orEmpty()}".trim()
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    saving = false
+                    button.isEnabled = true
+                    status.text = "Hata: $detail"
+                    AlertDialog.Builder(this)
+                        .setTitle("Hata")
+                        .setMessage(detail)
+                        .setPositiveButton("Tamam", null)
+                        .show()
+                }
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        io.shutdown()
     }
 
     private fun <T> runAsync(
