@@ -82,17 +82,21 @@ object Store {
     /**
      * Eski sürümlerde kaydedilmiş listelerde `country`, `sub` veya `kind`
      * alanları boş olabilir; bu yüzden ülke ağacı ve kanal listesi boş açılır.
-     * Eksik alanlar burada yeniden hesaplanır ve liste düzeltilmiş haliyle
-     * tekrar kaydedilir. Arka plan iş parçacığında çağrılmalıdır.
+     * Eksik alanlar burada yeniden hesaplanır. Liste geri yazılmaz: 93.000
+     * kayıtlık JSON'un yeniden serileştirilmesi ~30 MB ek bellek demek.
+     * Arka plan iş parçacığında çağrılmalıdır.
      */
     fun loadPlaylistMigrated(context: Context): Playlist? = load(context, migrate = true)
+
+    /** Grup başına bir kez hesaplanan türetilmiş alanlar. */
+    private class GroupInfo(val kind: MediaKind?, val country: String?, val sub: String)
 
     private fun load(context: Context, migrate: Boolean): Playlist? {
         val raw = prefs(context).getString(K_PLAYLIST, null) ?: return null
         val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return null
         if (arr.length() == 0) return null
         val channels = ArrayList<Channel>(arr.length())
-        var changed = false
+        val groupCache = HashMap<String, GroupInfo>(64)
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
             val url = o.optString("url")
@@ -103,27 +107,30 @@ object Store {
             val kindRaw = o.optString("kind")
             var kind = runCatching { MediaKind.valueOf(kindRaw) }
                 .getOrDefault(MediaKind.LIVE)
-            if (migrate && kindRaw.isBlank()) {
-                kind = M3uParser.kindOf(name, url, group)
-                changed = true
-            }
 
             var country = o.optString("country").ifBlank { null }
-            if (migrate && country == null) {
-                country = Taxonomy.countryCodeOf(group, name)
-                if (country != null) changed = true
-            }
-
             var sub = o.optString("sub").ifBlank { null }
-            if (migrate && sub == null) {
-                sub = Taxonomy.subKey(group)
-                changed = true
+
+            if (migrate && (kindRaw.isBlank() || country == null || sub == null)) {
+                val info = groupCache.getOrPut(group) {
+                    GroupInfo(
+                        M3uParser.groupKindOf(group),
+                        Taxonomy.countryCode(group),
+                        Taxonomy.subKey(group)
+                    )
+                }
+                if (kindRaw.isBlank()) {
+                    kind = info.kind ?: M3uParser.kindOf(name, url, group)
+                }
+                if (country == null) {
+                    country = info.country ?: Taxonomy.countryCodeOf(null, name)
+                }
+                if (sub == null) sub = info.sub
             }
 
             var seriesName = o.optString("seriesName").ifBlank { null }
             if (migrate && seriesName == null && kind == MediaKind.SERIES) {
                 seriesName = name
-                changed = true
             }
 
             channels.add(
@@ -145,9 +152,7 @@ object Store {
             )
         }
         if (channels.isEmpty()) return null
-        val playlist = Playlist(channels, prefs(context).getString(K_SOURCE, "") ?: "")
-        if (migrate && changed) savePlaylist(context, playlist)
-        return playlist
+        return Playlist(channels, prefs(context).getString(K_SOURCE, "") ?: "")
     }
 
     fun hasPlaylist(context: Context): Boolean = loadPlaylist(context) != null

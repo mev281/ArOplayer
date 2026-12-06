@@ -79,6 +79,9 @@ class HomeActivity : AppCompatActivity() {
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
 
+    /** `Tümü` seçiliyken tek seferde adaptöre verilen en fazla kanal sayısı. */
+    private val ALL_LIMIT = 1000
+
     private var movieSortNewest = true
     private var seriesSortNewest = true
     private var movieQuery = ""
@@ -122,37 +125,61 @@ class HomeActivity : AppCompatActivity() {
         homeLoading.visibility = View.VISIBLE
         homeLoadingText.text = I18n.t("loading")
         io.execute {
-            val loaded = Store.loadPlaylistMigrated(this)
-            if (loaded == null) {
-                main.post {
-                    if (isFinishing) return@post
-                    startActivity(Intent(this, SetupActivity::class.java))
-                    finish()
+            try {
+                val loaded = Store.loadPlaylistMigrated(this)
+                if (loaded == null) {
+                    main.post { goToSetup() }
+                    return@execute
                 }
-                return@execute
-            }
-            val favs = Store.favorites(this)
-            val liveCountries = Taxonomy.countriesIn(loaded.live)
-            val movieCountries = Taxonomy.countriesIn(loaded.movies)
-            val seriesCountries = Taxonomy.countriesIn(loaded.series)
+                val favs = Store.favorites(this)
+                val liveCountries = Taxonomy.countriesIn(loaded.live)
+                val movieCountries = Taxonomy.countriesIn(loaded.movies)
+                val seriesCountries = Taxonomy.countriesIn(loaded.series)
 
-            main.post {
-                if (isFinishing) return@post
-                playlist = loaded
-                favorites = favs.toMutableSet()
-                liveCountryList = liveCountries
-                movieCountryList = movieCountries
-                seriesCountryList = seriesCountries
-                ready = true
-                homeLoading.visibility = View.GONE
-                rebuildTree()
-                applyTreeFilter("all")
-                rebuildCountryBars()
-                refreshMovies()
-                refreshSeries()
-                treeList.requestFocus()
+                main.post {
+                    try {
+                        if (isFinishing || isDestroyed) return@post
+                        playlist = loaded
+                        favorites = favs.toMutableSet()
+                        liveCountryList = liveCountries
+                        movieCountryList = movieCountries
+                        seriesCountryList = seriesCountries
+                        ready = true
+                        homeLoading.visibility = View.GONE
+                        rebuildTree()
+                        applyTreeFilter("all")
+                        rebuildCountryBars()
+                        refreshMovies()
+                        refreshSeries()
+                        treeList.requestFocus()
+                    } catch (t: Throwable) {
+                        onLoadFailed(t)
+                    }
+                }
+            } catch (t: Throwable) {
+                main.post { onLoadFailed(t) }
             }
         }
+    }
+
+    private fun goToSetup() {
+        if (isFinishing || isDestroyed) return
+        startActivity(Intent(this, SetupActivity::class.java))
+        finish()
+    }
+
+    /** Yükleme hatasında çökme yerine ekranda mesaj gösterip güvenli çıkış. */
+    private fun onLoadFailed(t: Throwable) {
+        if (isFinishing || isDestroyed) return
+        ready = false
+        homeLoading.visibility = View.GONE
+        val detail = "${t.javaClass.simpleName}: ${t.message.orEmpty()}".trim()
+        AlertDialog.Builder(this)
+            .setTitle(I18n.t("error"))
+            .setMessage(detail.ifBlank { I18n.t("error") })
+            .setPositiveButton(I18n.t("ok")) { _, _ -> goToSetup() }
+            .setCancelable(false)
+            .show()
     }
 
     private fun bindViews() {
@@ -301,10 +328,18 @@ class HomeActivity : AppCompatActivity() {
             }
             else -> playlist.live
         }
-        channelAdapter.submit(list, favorites)
+        val shown = if (key == "all" && list.size > ALL_LIMIT) {
+            list.take(ALL_LIMIT)
+        } else {
+            list
+        }
+        channelAdapter.submit(shown, favorites)
         currentIndex = -1
-        findViewById<TextView>(R.id.channelHeader).text =
+        findViewById<TextView>(R.id.channelHeader).text = if (shown.size < list.size) {
+            "${I18n.t("channels")} · ${shown.size} / ${list.size}"
+        } else {
             "${I18n.t("channels")} · ${list.size}"
+        }
     }
 
     private fun onChannelPicked(index: Int, channel: Channel) {

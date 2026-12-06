@@ -152,6 +152,13 @@ object M3uParser {
         return MediaKind.LIVE
     }
 
+    /**
+     * Yalnızca grup adından içerik türü; belirsizse null.
+     * Migration gibi toplu işlemlerde grup başına bir kez hesaplanabilsin
+     * diye dışa açıktır.
+     */
+    fun groupKindOf(group: String): MediaKind? = groupKind(group)
+
     /** Yalnızca grup adından içerik türü; belirsizse null. */
     private fun groupKind(group: String): MediaKind? {
         val upperGroup = group.uppercase()
