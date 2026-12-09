@@ -20,7 +20,7 @@ object Images {
             ImageLoader.Builder(app)
                 .memoryCache {
                     MemoryCache.Builder(app)
-                        .maxSizeBytes(24L * 1024L * 1024L)
+                        .maxSizeBytes(24 * 1024 * 1024)
                         .build()
                 }
                 .diskCache {
