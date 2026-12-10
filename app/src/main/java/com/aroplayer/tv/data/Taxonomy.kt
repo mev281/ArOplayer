@@ -141,7 +141,7 @@ object Taxonomy {
     fun countryName(code: String): String = COUNTRIES[normalize(code)] ?: code
 
     /** Ülke kodunun bayrak emojisi. */
-    fun flag(code: String): String {
+    fun flag(code: String): String { if (code.equals("AR", ignoreCase = true)) return "🌐";
         val iso = if (code.equals("UK", ignoreCase = true)) "GB" else code.uppercase()
         if (iso.length != 2 || iso.any { it !in 'A'..'Z' }) return "🏳"
         val base = 0x1F1E6 - 'A'.code

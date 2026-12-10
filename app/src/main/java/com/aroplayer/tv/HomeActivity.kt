@@ -385,7 +385,40 @@ class HomeActivity : AppCompatActivity() {
         }
     }
 
+    private fun isAdultContent(c: Channel): Boolean {
+        val text = "${c.group} ${c.name}".uppercase()
+        return listOf("+18", "18+", "ADULT", "XXX", "EROTIC", "PORN", "SEX").any { text.contains(it) }
+    }
+
+    private fun checkParentalPin(c: Channel, onAllowed: () -> Unit) {
+        val pin = getSharedPreferences("aro_extra", MODE_PRIVATE).getString("parental_pin", "").orEmpty()
+        if (pin.isBlank() || !isAdultContent(c)) {
+            onAllowed()
+            return
+        }
+        val input = EditText(this).apply {
+            hint = "4 haneli PIN"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
+        }
+        AlertDialog.Builder(this)
+            .setTitle("🔒 Ebeveyn Kilidi")
+            .setMessage("Bu içeriği açmak için PIN şifrenizi girin:")
+            .setView(input)
+            .setPositiveButton(I18n.t("ok")) { _, _ ->
+                if (input.text.toString() == pin) onAllowed()
+                else toast("Hatalı PIN!")
+            }
+            .setNegativeButton(I18n.t("cancel"), null)
+            .show()
+    }
+
     private fun onChannelPicked(index: Int, channel: Channel) {
+        checkParentalPin(channel) {
+            onChannelPickedInternal(index, channel)
+        }
+    }
+
+    private fun onChannelPickedInternal(index: Int, channel: Channel) {
         if (currentIndex == index && PlayerHub.currentUrl() == channel.url) {
             startActivity(
                 Intent(this, PlayerActivity::class.java)
@@ -418,8 +451,8 @@ class HomeActivity : AppCompatActivity() {
         posterGrid.setItemViewCacheSize(30)
         seriesGrid.setItemViewCacheSize(30)
 
-        movieAdapter = PosterAdapter { _, channel -> playVod(channel) }
-        seriesAdapter = PosterAdapter { _, channel -> openSeries(channel) }
+        movieAdapter = PosterAdapter { _, channel -> checkParentalPin(channel) { playVod(channel) } }
+        seriesAdapter = PosterAdapter { _, channel -> checkParentalPin(channel) { openSeries(channel) } }
         posterGrid.adapter = movieAdapter
         seriesGrid.adapter = seriesAdapter
 
