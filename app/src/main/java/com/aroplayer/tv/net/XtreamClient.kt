@@ -164,7 +164,7 @@ object XtreamClient {
     /** Canli kanal URL'sinden o anki EPG (yayin akisi) bilgisini ceker. */
     fun shortEpg(streamUrl: String): String? {
         return runCatching {
-            val regex = Regex("""^(https?://[^/]+)/live/([^/]+)/([^/]+)/(\d+)""")
+            val regex = Regex("^(https?://[^/]+)/live/([^/]+)/([^/]+)/([0-9]+)")
             val m = regex.find(streamUrl) ?: return null
             val (base, user, pass, id) = m.destructured
             val json = JSONObject(Http.getText("$base/player_api.php?username=$user&password=$pass&action=get_short_epg&stream_id=$id&limit=2"))
