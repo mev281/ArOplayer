@@ -349,7 +349,7 @@ class HomeActivity : AppCompatActivity() {
 
     private fun applyTreeFilter(key: String) {
         if (!ready) return
-        val list = when {
+        val baseList = when { key == "recent" -> { val map = playlist.live.associateBy { it.key }; recentKeys.mapNotNull { map[it] } }
             key == "fav" -> playlist.live.filter { favorites.contains(it.key) }
             key == "all" -> if (playlist.live.isEmpty()) playlist.channels else playlist.live
             key.startsWith("c:") && key.count { it == ':' } == 1 -> {
