@@ -15,8 +15,8 @@ android {
         applicationId = "com.aroplayer.tv"
         minSdk = 21
         targetSdk = 34
-        versionCode = 219
-        versionName = "2.1.9"
+        versionCode = 220
+        versionName = "2.2.0"
     }
 
     signingConfigs {
