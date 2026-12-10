@@ -105,23 +105,20 @@ class PlayerActivity : AppCompatActivity() {
             }
         })
 
-        fetchEpgFor(currentUrl)
+        if (!isVod && currentUrl.isNotBlank()) {
+            currentEpg = null
+            epgIo.execute {
+                val epg = XtreamClient.shortEpg(currentUrl)
+                if (!epg.isNullOrBlank()) {
+                    currentEpg = epg
+                    handler.post { updateMeta() }
+                }
+            }
+        }
         showOsd(number, title)
         if (isVod) {
             vodBar.visibility = View.VISIBLE
             handler.post(tickProgress)
-        }
-    }
-
-    private fun fetchEpgFor(url: String) {
-        currentEpg = null
-        if (isVod || url.isBlank()) return
-        epgIo.execute {
-            val epg = XtreamClient.shortEpg(url)
-            if (!epg.isNullOrBlank()) {
-                currentEpg = epg
-                handler.post { updateMeta() }
-            }
         }
     }
 
@@ -169,8 +166,6 @@ class PlayerActivity : AppCompatActivity() {
         index = next
         val channel = live[next]
         PlayerHub.play(this, channel.url)
-        currentUrl = channel.url
-        fetchEpgFor(channel.url)
         showOsd(next + 1, channel.name)
     }
 
@@ -183,9 +178,7 @@ class PlayerActivity : AppCompatActivity() {
                 index = which
                 val channel = live[which]
                 PlayerHub.play(this, channel.url)
-                currentUrl = channel.url
-        fetchEpgFor(channel.url)
-        showOsd(which + 1, channel.name)
+                showOsd(which + 1, channel.name)
             }
             .setNegativeButton(I18n.t("cancel"), null)
             .show()
