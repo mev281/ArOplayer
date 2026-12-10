@@ -439,14 +439,7 @@ class HomeActivity : AppCompatActivity() {
         currentIndex = index
         channelAdapter.select(index)
         PlayerHub.play(this, channel.url)
-        io.execute {
-            val epg = XtreamClient.shortEpg(channel.url)
-            if (!epg.isNullOrBlank()) {
-                main.post {
-                    findViewById<TextView>(R.id.channelHeader).text = "${channel.name}  ·  $epg"
-                }
-            }
-        }
+        io.execute { val epg = XtreamClient.shortEpg(channel.url); if (!epg.isNullOrBlank()) main.post { findViewById<TextView>(R.id.channelHeader).text = "${channel.name} · $epg" } }
     }
 
     // ------------------------------------------------------------ film / dizi
@@ -640,14 +633,6 @@ class HomeActivity : AppCompatActivity() {
 
     private fun playVod(channel: Channel) {
         PlayerHub.play(this, channel.url)
-        io.execute {
-            val epg = XtreamClient.shortEpg(channel.url)
-            if (!epg.isNullOrBlank()) {
-                main.post {
-                    findViewById<TextView>(R.id.channelHeader).text = "${channel.name}  ·  $epg"
-                }
-            }
-        }
         startActivity(
             Intent(this, PlayerActivity::class.java)
                 .putExtra("title", channel.name)

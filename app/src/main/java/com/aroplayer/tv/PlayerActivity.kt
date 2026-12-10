@@ -105,17 +105,8 @@ class PlayerActivity : AppCompatActivity() {
             }
         })
 
-        if (!isVod && currentUrl.isNotBlank()) {
-            currentEpg = null
-            epgIo.execute {
-                val epg = XtreamClient.shortEpg(currentUrl)
-                if (!epg.isNullOrBlank()) {
-                    currentEpg = epg
-                    handler.post { updateMeta() }
-                }
-            }
-        }
         showOsd(number, title)
+        if (!isVod && currentUrl.isNotBlank()) { currentEpg = null; epgIo.execute { val epg = XtreamClient.shortEpg(currentUrl); if (!epg.isNullOrBlank()) { currentEpg = epg; handler.post { updateMeta() } } } }
         if (isVod) {
             vodBar.visibility = View.VISIBLE
             handler.post(tickProgress)
@@ -200,7 +191,8 @@ class PlayerActivity : AppCompatActivity() {
                     }
                 }
                 KeyEvent.KEYCODE_DPAD_LEFT -> {
-                    if (isVod) {
+                    if (!isVod && currentUrl.isNotBlank()) { currentEpg = null; epgIo.execute { val epg = XtreamClient.shortEpg(currentUrl); if (!epg.isNullOrBlank()) { currentEpg = epg; handler.post { updateMeta() } } } }
+        if (isVod) {
                         seekBy(-15_000)
                         return true
                     }
@@ -208,14 +200,16 @@ class PlayerActivity : AppCompatActivity() {
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                    if (isVod) {
+                    if (!isVod && currentUrl.isNotBlank()) { currentEpg = null; epgIo.execute { val epg = XtreamClient.shortEpg(currentUrl); if (!epg.isNullOrBlank()) { currentEpg = epg; handler.post { updateMeta() } } } }
+        if (isVod) {
                         seekBy(15_000)
                         return true
                     }
                 }
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
                     val player = PlayerHub.player(this)
-                    if (isVod) {
+                    if (!isVod && currentUrl.isNotBlank()) { currentEpg = null; epgIo.execute { val epg = XtreamClient.shortEpg(currentUrl); if (!epg.isNullOrBlank()) { currentEpg = epg; handler.post { updateMeta() } } } }
+        if (isVod) {
                         if (player.isPlaying) player.pause() else player.play()
                     }
                     showOsd(index + 1, osdName.text.toString())
