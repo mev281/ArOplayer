@@ -161,6 +161,32 @@ object XtreamClient {
         return result
     }
 
+    /** Canli kanal URL'sinden o anki EPG (yayin akisi) bilgisini ceker. */
+    fun shortEpg(streamUrl: String): String? {
+        return runCatching {
+            val regex = Regex("""^(https?://[^/]+)/live/([^/]+)/([^/]+)/(\d+)""")
+            val m = regex.find(streamUrl) ?: return null
+            val (base, user, pass, id) = m.destructured
+            val json = JSONObject(Http.getText("$base/player_api.php?username=$user&password=$pass&action=get_short_epg&stream_id=$id&limit=2"))
+            val listings = json.optJSONArray("epg_listings") ?: return null
+            if (listings.length() == 0) return null
+            val now = listings.optJSONObject(0) ?: return null
+            val rawTitle = now.optString("title")
+            val title = runCatching { String(Base64.decode(rawTitle, Base64.DEFAULT), Charsets.UTF_8) }.getOrDefault(rawTitle).trim()
+            if (title.isBlank()) return null
+            val start = now.optString("start").substringAfter(" ").take(5)
+            val end = now.optString("end").substringAfter(" ").take(5)
+            val timePart = if (start.isNotBlank() && end.isNotBlank()) " ($start-$end)" else ""
+            val nextObj = listings.optJSONObject(1)
+            val nextStr = if (nextObj != null) {
+                val nRaw = nextObj.optString("title")
+                val nTitle = runCatching { String(Base64.decode(nRaw, Base64.DEFAULT), Charsets.UTF_8) }.getOrDefault(nRaw).trim()
+                if (nTitle.isNotBlank()) "  •  Sonra: $nTitle" else ""
+            } else ""
+            "📺 $title$timePart$nextStr"
+        }.getOrNull()
+    }
+
     private fun categories(url: String): Map<String, String> {
         val map = HashMap<String, String>()
         runCatching {

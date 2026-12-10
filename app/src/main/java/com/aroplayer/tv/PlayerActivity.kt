@@ -16,6 +16,7 @@ import androidx.media3.ui.PlayerView
 import com.aroplayer.tv.data.Channel
 import com.aroplayer.tv.data.Store
 import com.aroplayer.tv.i18n.I18n
+import com.aroplayer.tv.net.XtreamClient
 import com.aroplayer.tv.player.PlayerHub
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -104,10 +105,23 @@ class PlayerActivity : AppCompatActivity() {
             }
         })
 
+        fetchEpgFor(currentUrl)
         showOsd(number, title)
         if (isVod) {
             vodBar.visibility = View.VISIBLE
             handler.post(tickProgress)
+        }
+    }
+
+    private fun fetchEpgFor(url: String) {
+        currentEpg = null
+        if (isVod || url.isBlank()) return
+        epgIo.execute {
+            val epg = XtreamClient.shortEpg(url)
+            if (!epg.isNullOrBlank()) {
+                currentEpg = epg
+                handler.post { updateMeta() }
+            }
         }
     }
 
@@ -137,7 +151,7 @@ class PlayerActivity : AppCompatActivity() {
         if (format != null && format.width > 0 && format.height > 0) {
             parts.add("${format.width}x${format.height}")
         }
-        parts.add(I18n.t("live_now"))
+        parts.add(currentEpg ?: I18n.t("live_now"))
         osdMeta.text = parts.joinToString("  ·  ")
     }
 
@@ -155,6 +169,8 @@ class PlayerActivity : AppCompatActivity() {
         index = next
         val channel = live[next]
         PlayerHub.play(this, channel.url)
+        currentUrl = channel.url
+        fetchEpgFor(channel.url)
         showOsd(next + 1, channel.name)
     }
 
@@ -167,7 +183,9 @@ class PlayerActivity : AppCompatActivity() {
                 index = which
                 val channel = live[which]
                 PlayerHub.play(this, channel.url)
-                showOsd(which + 1, channel.name)
+                currentUrl = channel.url
+        fetchEpgFor(channel.url)
+        showOsd(which + 1, channel.name)
             }
             .setNegativeButton(I18n.t("cancel"), null)
             .show()
@@ -238,6 +256,7 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        epgIo.shutdownNow()
         handler.removeCallbacksAndMessages(null)
         // Oynatıcı uygulama genelinde paylaşıldığı için burada serbest bırakılmaz;
         // geri dönüldüğünde ana sayfadaki arka plan yayını kaldığı yerden devam eder.
