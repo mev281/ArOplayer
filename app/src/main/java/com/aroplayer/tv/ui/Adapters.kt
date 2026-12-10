@@ -10,6 +10,27 @@ import coil.load
 import com.aroplayer.tv.R
 import com.aroplayer.tv.data.Channel
 
+private fun View.attachTvFocusAnim(scaleFocused: Float = 1.04f, elevationFocused: Float = 12f) {
+    setOnFocusChangeListener { v, hasFocus ->
+        v.animate().cancel()
+        if (hasFocus) {
+            v.elevation = elevationFocused
+            v.animate()
+                .scaleX(scaleFocused)
+                .scaleY(scaleFocused)
+                .setDuration(140)
+                .start()
+        } else {
+            v.elevation = 0f
+            v.animate()
+                .scaleX(1.0f)
+                .scaleY(1.0f)
+                .setDuration(120)
+                .start()
+        }
+    }
+}
+
 /** Sol sütundaki 2 kademeli ağaç menüsünün tek satırı. */
 data class TreeItem(
     val label: String,
@@ -52,6 +73,7 @@ class TreeAdapter(
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
         val view = LayoutInflater.from(parent.context)
             .inflate(R.layout.item_category, parent, false)
+        view.attachTvFocusAnim(scaleFocused = 1.03f, elevationFocused = 8f)
         return VH(view)
     }
 
@@ -117,6 +139,7 @@ class ChannelAdapter(
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
         val view = LayoutInflater.from(parent.context)
             .inflate(R.layout.item_channel, parent, false)
+        view.attachTvFocusAnim(scaleFocused = 1.03f, elevationFocused = 10f)
         return VH(view)
     }
 
@@ -166,6 +189,7 @@ class PosterAdapter(
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
         val view = LayoutInflater.from(parent.context)
             .inflate(R.layout.item_poster, parent, false)
+        view.attachTvFocusAnim(scaleFocused = 1.08f, elevationFocused = 18f)
         return VH(view)
     }
 
