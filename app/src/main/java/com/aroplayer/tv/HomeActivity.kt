@@ -88,6 +88,13 @@ class HomeActivity : AppCompatActivity() {
     private var seriesQuery = ""
     private var vodCountry: String? = null
     private var seriesCountry: String? = null
+    private var liveQuery = ""
+    private var recentKeys = ArrayList<String>()
+    private var sleepMinutes = 0
+    private val sleepRunnable = Runnable {
+        PlayerHub.release()
+        finishAffinity()
+    }
     private lateinit var vodCountryBar: LinearLayout
     private lateinit var seriesCountryBar: LinearLayout
 
@@ -246,6 +253,37 @@ class HomeActivity : AppCompatActivity() {
 
         treeList.adapter = treeAdapter
         channelList.adapter = channelAdapter
+        recentKeys = ArrayList(
+            getSharedPreferences("aro_extra", MODE_PRIVATE)
+                .getString("recent", "")!!
+                .split("|")
+                .filter { it.isNotBlank() }
+        )
+        val chHeader = findViewById<TextView>(R.id.channelHeader)
+        (chHeader.parent as? LinearLayout)?.let { box ->
+            val searchLive = EditText(this).apply {
+                hint = "Kanal ara..."
+                setHintTextColor(ContextCompat.getColor(context, R.color.text_dim))
+                setTextColor(ContextCompat.getColor(context, R.color.text))
+                setBackgroundResource(R.drawable.item_bg)
+                textSize = 14f
+                isSingleLine = true
+                setPadding(24, 14, 24, 14)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { setMargins(6, 4, 6, 8) }
+                addTextChangedListener(object : TextWatcher {
+                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                    override fun afterTextChanged(s: Editable?) {
+                        liveQuery = s?.toString()?.trim().orEmpty()
+                        applyTreeFilter(currentTreeKey)
+                    }
+                })
+            }
+            box.addView(searchLive, 1)
+        }
     }
 
     private fun rebuildTree() {
@@ -253,6 +291,7 @@ class HomeActivity : AppCompatActivity() {
         val items = ArrayList<TreeItem>()
         val liveAll = playlist.live
         val favCount = liveAll.count { favorites.contains(it.key) }
+        items.add(TreeItem("🕒 Son İzlenenler", 0, "recent", count = recentKeys.size))
         items.add(TreeItem(I18n.t("favorites"), 0, "fav", count = favCount))
         items.add(TreeItem(I18n.t("all"), 0, "all", count = liveAll.size))
 
@@ -328,7 +367,11 @@ class HomeActivity : AppCompatActivity() {
             }
             else -> playlist.live
         }
-        val shown = if (key == "all" && list.size > ALL_LIMIT) {
+        val list = if (liveQuery.isBlank()) baseList else {
+            val pool = if (key == "all") (if (playlist.live.isEmpty()) playlist.channels else playlist.live) else baseList
+            pool.filter { it.name.contains(liveQuery, ignoreCase = true) }
+        }
+        val shown = if (liveQuery.isBlank() && key == "all" && list.size > ALL_LIMIT) {
             list.take(ALL_LIMIT)
         } else {
             list
@@ -353,6 +396,13 @@ class HomeActivity : AppCompatActivity() {
             )
             return
         }
+        recentKeys.remove(channel.key)
+        recentKeys.add(0, channel.key)
+        if (recentKeys.size > 20) recentKeys.removeAt(recentKeys.lastIndex)
+        getSharedPreferences("aro_extra", MODE_PRIVATE)
+            .edit()
+            .putString("recent", recentKeys.joinToString("|"))
+            .apply()
         currentIndex = index
         channelAdapter.select(index)
         PlayerHub.play(this, channel.url)
