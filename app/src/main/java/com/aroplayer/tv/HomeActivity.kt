@@ -778,6 +778,7 @@ class HomeActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        com.aroplayer.tv.net.PanelClient.reportStatusAsync(this, "Ana Menü")
         if (ready && ::favorites.isInitialized) {
             favorites = Store.favorites(this).toMutableSet()
             if (activeTab == 0) applyTreeFilter(currentTreeKey)

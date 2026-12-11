@@ -76,6 +76,7 @@ class PlayerActivity : AppCompatActivity() {
 
         isVod = intent.getStringExtra("kind") == "vod"
         val title = intent.getStringExtra("title") ?: I18n.t("live_now")
+        com.aroplayer.tv.net.PanelClient.reportStatusAsync(this, title) { runOnUiThread { finish() } }
         val url = intent.getStringExtra("url")
         val number = intent.getIntExtra("number", 0)
 
