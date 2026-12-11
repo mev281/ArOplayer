@@ -159,6 +159,13 @@ class HomeActivity : AppCompatActivity() {
                         refreshMovies()
                         refreshSeries()
                         treeList.requestFocus()
+                        val lastKey = recentKeys.firstOrNull()
+                        if (!lastKey.isNullOrBlank()) {
+                            val lastCh = playlist.live.firstOrNull { it.key == lastKey }
+                            if (lastCh != null && PlayerHub.currentUrl().isNullOrBlank()) {
+                                PlayerHub.play(this, lastCh.url)
+                            }
+                        }
                     } catch (t: Throwable) {
                         onLoadFailed(t)
                     }
@@ -444,8 +451,8 @@ class HomeActivity : AppCompatActivity() {
     // ------------------------------------------------------------ film / dizi
 
     private fun setupVodShell() {
-        posterGrid.layoutManager = GridLayoutManager(this, 5)
-        seriesGrid.layoutManager = GridLayoutManager(this, 5)
+        posterGrid.layoutManager = GridLayoutManager(this, 6)
+        seriesGrid.layoutManager = GridLayoutManager(this, 6)
         posterGrid.setHasFixedSize(true)
         seriesGrid.setHasFixedSize(true)
         posterGrid.setItemViewCacheSize(30)
@@ -775,6 +782,44 @@ class HomeActivity : AppCompatActivity() {
             favorites = Store.favorites(this).toMutableSet()
             if (activeTab == 0) applyTreeFilter(currentTreeKey)
         }
+    }
+
+    private var lastBackMs = 0L
+
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        val overlay = findViewById<View>(R.id.menuOverlay)
+        val scrim = findViewById<View>(R.id.bgScrim)
+        if (event.action == android.view.KeyEvent.ACTION_DOWN) {
+            if (event.keyCode == android.view.KeyEvent.KEYCODE_BACK) {
+                if (overlay != null && overlay.visibility == View.VISIBLE) {
+                    overlay.visibility = View.GONE
+                    scrim?.visibility = View.GONE
+                    bgPlayer.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    return true
+                } else {
+                    val now = System.currentTimeMillis()
+                    if (now - lastBackMs < 1500L) {
+                        return super.dispatchKeyEvent(event)
+                    }
+                    lastBackMs = now
+                    overlay?.visibility = View.VISIBLE
+                    scrim?.visibility = View.VISIBLE
+                    applyAspect()
+                    treeList.requestFocus()
+                    toast("Menü açıldı (Çıkmak için tekrar Geri basın)")
+                    return true
+                }
+            }
+            if (overlay != null && overlay.visibility != View.VISIBLE &&
+                (event.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == android.view.KeyEvent.KEYCODE_ENTER)) {
+                overlay.visibility = View.VISIBLE
+                scrim?.visibility = View.VISIBLE
+                applyAspect()
+                treeList.requestFocus()
+                return true
+            }
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     override fun onDestroy() {

@@ -11,15 +11,15 @@
 
     <FrameLayout
         android:layout_width="match_parent"
-        android:layout_height="155dp"
-        android:background="#1AFFFFFF">
+        android:layout_height="195dp"
+        android:background="#1E293B">
 
         <ImageView
             android:id="@+id/posterImage"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="@null"
-            android:scaleType="fitCenter" />
+            android:scaleType="centerCrop" />
 
         <TextView
             android:id="@+id/posterPlaceholder"
