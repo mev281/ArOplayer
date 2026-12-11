@@ -159,6 +159,13 @@ class HomeActivity : AppCompatActivity() {
                         refreshMovies()
                         refreshSeries()
                         treeList.requestFocus()
+                        val lastKey = recentKeys.firstOrNull()
+                        if (!lastKey.isNullOrBlank()) {
+                            val lastCh = playlist.live.firstOrNull { it.key == lastKey }
+                            if (lastCh != null && PlayerHub.currentUrl().isNullOrBlank()) {
+                                PlayerHub.play(this, lastCh.url)
+                            }
+                        }
                     } catch (t: Throwable) {
                         onLoadFailed(t)
                     }
@@ -444,8 +451,8 @@ class HomeActivity : AppCompatActivity() {
     // ------------------------------------------------------------ film / dizi
 
     private fun setupVodShell() {
-        posterGrid.layoutManager = GridLayoutManager(this, 5)
-        seriesGrid.layoutManager = GridLayoutManager(this, 5)
+        posterGrid.layoutManager = GridLayoutManager(this, 6)
+        seriesGrid.layoutManager = GridLayoutManager(this, 6)
         posterGrid.setHasFixedSize(true)
         seriesGrid.setHasFixedSize(true)
         posterGrid.setItemViewCacheSize(30)
